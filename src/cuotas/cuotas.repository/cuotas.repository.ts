@@ -295,34 +295,41 @@ export class CuotasRepository {
       };
   }
 
-  async puedeAccederAlumno(idAlumno: number): Promise<boolean> {
+async puedeAccederAlumno(idAlumno: number): Promise<boolean> {
     const resultado = await this.databaseService.query(
       `
       SELECT
         CASE
+          -- Del día 1 al 10 siempre tiene acceso
           WHEN EXTRACT(DAY FROM CURRENT_DATE) <= 10 THEN TRUE
 
-          ELSE EXISTS (
+          -- Alumno nuevo sin cuotas registradas todavía: permitir ingreso
+          WHEN NOT EXISTS (
+            SELECT 1
+            FROM cuota c_any
+            WHERE c_any.id_alumno = $1
+          ) THEN TRUE
+
+          -- Si tiene cuotas registradas, bloquear solo si existe alguna cuota
+          -- vencida (o de meses anteriores) que no esté pagada en su totalidad
+          ELSE NOT EXISTS (
             SELECT 1
             FROM cuota c
             WHERE c.id_alumno = $1
-              AND DATE_TRUNC('month', c.periodo) =
-                  DATE_TRUNC('month', CURRENT_DATE)
-              AND (
-                LOWER(COALESCE(c.estado, '')) = 'pagado'
-                OR COALESCE(
-                  (
-                    SELECT SUM(p.monto)
-                    FROM pago p
-                    WHERE p.id_cuota = c.id_cuota
-                      AND LOWER(COALESCE(p.estado, '')) IN (
-                        'aprobado',
-                        'approved'
-                      )
-                  ),
-                  0
-                ) >= c.monto
-              )
+              AND c.vencimiento < CURRENT_DATE
+              AND LOWER(COALESCE(c.estado, '')) <> 'pagado'
+              AND COALESCE(
+                (
+                  SELECT SUM(p.monto)
+                  FROM pago p
+                  WHERE p.id_cuota = c.id_cuota
+                    AND LOWER(COALESCE(p.estado, '')) IN (
+                      'aprobado',
+                      'approved'
+                    )
+                ),
+                0
+              ) < c.monto
           )
         END AS puede_acceder
       `,
@@ -331,7 +338,6 @@ export class CuotasRepository {
 
     return resultado.rows[0]?.puede_acceder === true;
   }
-
 
 
   // ============================================================
