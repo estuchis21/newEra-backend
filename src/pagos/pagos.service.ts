@@ -103,7 +103,10 @@ export class PagosService {
       };
     }
 
-    // Consultamos el pago directamente en Mercado Pago.
+    // ----------------------------------------------------------
+    // 1. CONSULTAR EL PAGO EN MERCADO PAGO
+    // ----------------------------------------------------------
+
     const mp =
       await this.mercadopagoService.obtenerPago(
         idMercadoPago,
@@ -128,7 +131,10 @@ export class PagosService {
       };
     }
 
-    // Identificamos la cuota mediante external_reference.
+    // ----------------------------------------------------------
+    // 2. IDENTIFICAR LA CUOTA
+    // ----------------------------------------------------------
+
     const externalReference =
       String(mp.external_reference ?? '');
 
@@ -163,31 +169,10 @@ export class PagosService {
       };
     }
 
-    // Verificamos duplicados.
-    const yaExiste =
-      await this.pagosRepository.existePagoMercadoPago(
-        idMercadoPago,
-      );
+    // ----------------------------------------------------------
+    // 3. VALIDAR IMPORTE
+    // ----------------------------------------------------------
 
-    if (yaExiste) {
-      const liquidaciones =
-        String(cuota.estado).trim().toLowerCase() === 'pagado'
-          ? await this.liquidacionProfesorService.generarPorCuota(
-              idCuota,
-            )
-          : null;
-
-      return {
-        success: true,
-        procesado: false,
-        duplicado: true,
-        idCuota,
-        liquidaciones,
-        mensaje: 'El pago ya estaba registrado.',
-      };
-    }
-
-    // Validamos el importe.
     const monto = Number(mp.transaction_amount);
     const montoCuota = Number(cuota.monto);
 
@@ -205,7 +190,7 @@ export class PagosService {
     }
 
     // Esta integración cobra el total de la cuota.
-    // No admite pagos parciales.
+    // No admite pagos parciales desde Mercado Pago.
     if (Math.abs(monto - montoCuota) > 0.01) {
       return {
         success: false,
@@ -215,6 +200,10 @@ export class PagosService {
       };
     }
 
+    // ----------------------------------------------------------
+    // 4. VALIDAR MONEDA
+    // ----------------------------------------------------------
+
     if (mp.currency_id && mp.currency_id !== 'ARS') {
       return {
         success: false,
@@ -222,6 +211,10 @@ export class PagosService {
         mensaje: 'La moneda del pago no es ARS.',
       };
     }
+
+    // ----------------------------------------------------------
+    // 5. PREPARAR INFORMACIÓN DEL PAGO
+    // ----------------------------------------------------------
 
     const metodoPago = String(
       mp.payment_method_id ??
@@ -236,7 +229,13 @@ export class PagosService {
       `payment_type=${mp.payment_type_id ?? 'no_informado'}`,
     ].join('; ');
 
-    // Registramos el pago y actualizamos la cuota.
+    // ----------------------------------------------------------
+    // 6. REGISTRAR PAGO Y ACREDITAR CRÉDITOS
+    // ----------------------------------------------------------
+
+    // El repositorio maneja la transacción completa.
+    // También procesa notificaciones duplicadas sin
+    // volver a acreditar créditos.
     const pago = await this.pagosRepository.registrarPago(
       idCuota,
       monto,
@@ -245,23 +244,48 @@ export class PagosService {
       detalle,
     );
 
-    // Solo generamos liquidaciones cuando la cuota está pagada.
-    const liquidaciones =
-      String(pago.estado_cuota).trim().toLowerCase() === 'pagado'
-        ? await this.liquidacionProfesorService.generarPorCuota(
-            idCuota,
-          )
-        : null;
+    // ----------------------------------------------------------
+    // 7. GENERAR LIQUIDACIONES
+    // ----------------------------------------------------------
+
+    const cuotaPagada =
+      String(pago.estado_cuota).trim().toLowerCase() === 'pagado';
+
+    const liquidaciones = cuotaPagada
+      ? await this.liquidacionProfesorService.generarPorCuota(
+          idCuota,
+        )
+      : null;
+
+    // ----------------------------------------------------------
+    // 8. RESPUESTA
+    // ----------------------------------------------------------
 
     return {
       success: true,
-      procesado: true,
+      procesado: !pago.duplicado,
+      duplicado: pago.duplicado,
+
       idCuota,
       idMercadoPago,
       monto,
       metodoPago,
+
       pago,
+
+      creditos: {
+        tipo: 'Coreográfico',
+        idTipoCredito: 2,
+        calculados: pago.creditos_calculados,
+        acreditados: pago.creditos_acreditados,
+        acreditacionNueva: pago.acreditacion_nueva,
+      },
+
       liquidaciones,
+
+      mensaje: pago.duplicado
+        ? 'El pago ya estaba registrado. Se verificó la acreditación de créditos.'
+        : 'Pago registrado correctamente.',
     };
   }
 }
