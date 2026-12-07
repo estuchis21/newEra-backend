@@ -9,6 +9,7 @@ import {
 import { PagosRepository } from './pagos.repository/pagos.repository';
 import { LiquidacionProfesorService } from '../liquidacion-profesor/liquidacion-profesor.service';
 import { MercadopagoService } from '../integrations/mercadopago/mercadopago.service';
+import { CuotasService } from '../cuotas/cuotas.service';
 
 @Injectable()
 export class PagosService {
@@ -16,6 +17,7 @@ export class PagosService {
     private readonly pagosRepository: PagosRepository,
     private readonly liquidacionProfesorService: LiquidacionProfesorService,
     private readonly mercadopagoService: MercadopagoService,
+    private readonly cuotasService: CuotasService,
   ) {}
 
   // ============================================================
@@ -24,16 +26,37 @@ export class PagosService {
 
   async crearPago(idCuota: number) {
     if (!Number.isSafeInteger(idCuota) || idCuota <= 0) {
-      throw new BadRequestException('ID de cuota inválido.');
+      throw new BadRequestException(
+        'ID de cuota inválido.',
+      );
     }
 
+    // 1. Obtener cuota inicial.
+    const cuotaInicial =
+      await this.pagosRepository.obtenerCuota(idCuota);
+
+    if (!cuotaInicial) {
+      throw new NotFoundException(
+        'La cuota no existe.',
+      );
+    }
+
+    // 2. Recalcular cuota antes de crear la preferencia.
+    await this.cuotasService.recalcularCuotaAlumno(
+      Number(cuotaInicial.id_alumno),
+    );
+
+    // 3. Consultar nuevamente el importe actualizado.
     const cuota =
       await this.pagosRepository.obtenerCuota(idCuota);
 
     if (!cuota) {
-      throw new NotFoundException('La cuota no existe.');
+      throw new NotFoundException(
+        'La cuota no existe.',
+      );
     }
 
+    // 4. Verificar estado.
     if (
       String(cuota.estado).trim().toLowerCase() === 'pagado'
     ) {
@@ -56,11 +79,14 @@ export class PagosService {
       );
     }
 
+    // 5. Datos del alumno.
     const nombre =
       `${cuota.nombre ?? ''} ${cuota.apellido ?? ''}`.trim();
 
-    const descripcion = `Pago de cuota #${idCuota}`;
+    const descripcion =
+      `Pago de cuota #${idCuota}`;
 
+    // 6. Crear preferencia con importe actualizado.
     const preference =
       await this.mercadopagoService.crearPreferencia(
         idCuota,
@@ -103,10 +129,7 @@ export class PagosService {
       };
     }
 
-    // ----------------------------------------------------------
-    // 1. CONSULTAR EL PAGO EN MERCADO PAGO
-    // ----------------------------------------------------------
-
+    // 1. Consultar pago en Mercado Pago.
     const mp =
       await this.mercadopagoService.obtenerPago(
         idMercadoPago,
@@ -131,14 +154,13 @@ export class PagosService {
       };
     }
 
-    // ----------------------------------------------------------
-    // 2. IDENTIFICAR LA CUOTA
-    // ----------------------------------------------------------
-
+    // 2. Identificar cuota.
     const externalReference =
       String(mp.external_reference ?? '');
 
-    const match = /^cuota-(\d+)$/.exec(externalReference);
+    const match = /^cuota-(\d+)$/.exec(
+      externalReference,
+    );
 
     if (!match) {
       return {
@@ -150,7 +172,10 @@ export class PagosService {
 
     const idCuota = Number(match[1]);
 
-    if (!Number.isSafeInteger(idCuota) || idCuota <= 0) {
+    if (
+      !Number.isSafeInteger(idCuota) ||
+      idCuota <= 0
+    ) {
       return {
         success: false,
         procesado: false,
@@ -169,10 +194,7 @@ export class PagosService {
       };
     }
 
-    // ----------------------------------------------------------
-    // 3. VALIDAR IMPORTE
-    // ----------------------------------------------------------
-
+    // 3. Validar importe.
     const monto = Number(mp.transaction_amount);
     const montoCuota = Number(cuota.monto);
 
@@ -189,8 +211,6 @@ export class PagosService {
       };
     }
 
-    // Esta integración cobra el total de la cuota.
-    // No admite pagos parciales desde Mercado Pago.
     if (Math.abs(monto - montoCuota) > 0.01) {
       return {
         success: false,
@@ -200,11 +220,11 @@ export class PagosService {
       };
     }
 
-    // ----------------------------------------------------------
-    // 4. VALIDAR MONEDA
-    // ----------------------------------------------------------
-
-    if (mp.currency_id && mp.currency_id !== 'ARS') {
+    // 4. Validar moneda.
+    if (
+      mp.currency_id &&
+      mp.currency_id !== 'ARS'
+    ) {
       return {
         success: false,
         procesado: false,
@@ -212,10 +232,7 @@ export class PagosService {
       };
     }
 
-    // ----------------------------------------------------------
-    // 5. PREPARAR INFORMACIÓN DEL PAGO
-    // ----------------------------------------------------------
-
+    // 5. Preparar información del pago.
     const metodoPago = String(
       mp.payment_method_id ??
       mp.payment_type_id ??
@@ -229,13 +246,7 @@ export class PagosService {
       `payment_type=${mp.payment_type_id ?? 'no_informado'}`,
     ].join('; ');
 
-    // ----------------------------------------------------------
-    // 6. REGISTRAR PAGO Y ACREDITAR CRÉDITOS
-    // ----------------------------------------------------------
-
-    // El repositorio maneja la transacción completa.
-    // También procesa notificaciones duplicadas sin
-    // volver a acreditar créditos.
+    // 6. Registrar pago y acreditar créditos.
     const pago = await this.pagosRepository.registrarPago(
       idCuota,
       monto,
@@ -244,12 +255,11 @@ export class PagosService {
       detalle,
     );
 
-    // ----------------------------------------------------------
-    // 7. GENERAR LIQUIDACIONES
-    // ----------------------------------------------------------
-
+    // 7. Generar liquidaciones.
     const cuotaPagada =
-      String(pago.estado_cuota).trim().toLowerCase() === 'pagado';
+      String(pago.estado_cuota)
+        .trim()
+        .toLowerCase() === 'pagado';
 
     const liquidaciones = cuotaPagada
       ? await this.liquidacionProfesorService.generarPorCuota(
@@ -257,10 +267,7 @@ export class PagosService {
         )
       : null;
 
-    // ----------------------------------------------------------
-    // 8. RESPUESTA
-    // ----------------------------------------------------------
-
+    // 8. Respuesta.
     return {
       success: true,
       procesado: !pago.duplicado,

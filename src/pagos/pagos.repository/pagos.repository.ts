@@ -9,6 +9,7 @@ import { DatabaseService } from '../../database/database.service';
 
 export interface CuotaParaPago {
   id_cuota: number;
+  id_alumno: number;
   monto: number | string;
   estado: string;
   email: string | null;
@@ -36,6 +37,7 @@ export class PagosRepository {
       `
       SELECT
         c.id_cuota,
+        c.id_alumno,
         c.monto,
         c.estado,
         u.email,
@@ -47,7 +49,7 @@ export class PagosRepository {
       INNER JOIN public.users u
         ON u.id_usuario = a.id_usuario
       WHERE c.id_cuota = $1
-      LIMIT 1;
+      LIMIT 1
       `,
       [idCuota],
     );
@@ -68,7 +70,7 @@ export class PagosRepository {
         SELECT 1
         FROM public.pago
         WHERE id_mercado_pago = $1::bigint
-      ) AS existe;
+      ) AS existe
       `,
       [String(idMercadoPago)],
     );
@@ -88,7 +90,7 @@ export class PagosRepository {
     detalle: string | null,
   ) {
     return this.databaseService.transaction(async (client) => {
-      // 1. Obtener y bloquear la cuota para evitar modificaciones simultáneas.
+      // 1. Obtener y bloquear la cuota.
       const cuotaResult = await client.query(
         `
         SELECT
@@ -98,7 +100,7 @@ export class PagosRepository {
           c.estado
         FROM public.cuota c
         WHERE c.id_cuota = $1
-        FOR UPDATE;
+        FOR UPDATE
         `,
         [idCuota],
       );
@@ -126,14 +128,14 @@ export class PagosRepository {
         );
       }
 
-      // 2. Validar que el tipo de crédito Coreográfico esté activo.
+      // 2. Validar tipo de crédito.
       const tipoCreditoResult = await client.query(
         `
         SELECT id_tipo_credito
         FROM public.tipos_credito
         WHERE id_tipo_credito = 2
           AND activo = TRUE
-        FOR SHARE;
+        FOR SHARE
         `,
       );
 
@@ -143,9 +145,7 @@ export class PagosRepository {
         );
       }
 
-      // 3. Registrar el pago de Mercado Pago.
-      // Si Mercado Pago envía nuevamente el mismo webhook,
-      // no se inserta un segundo pago.
+      // 3. Registrar pago.
       const pagoInsertado = await client.query(
         `
         INSERT INTO public.pago (
@@ -172,7 +172,7 @@ export class PagosRepository {
         RETURNING
           id_pago,
           id_cuota,
-          monto;
+          monto
         `,
         [
           idCuota,
@@ -191,7 +191,7 @@ export class PagosRepository {
         pago = pagoInsertado.rows[0];
         nuevoPago = true;
       } else {
-        // 4. El pago ya existe: recuperar el registro original.
+        // 4. Recuperar pago existente.
         const pagoExistenteResult = await client.query(
           `
           SELECT
@@ -200,7 +200,7 @@ export class PagosRepository {
             monto
           FROM public.pago
           WHERE id_mercado_pago = $1::bigint
-          LIMIT 1;
+          LIMIT 1
           `,
           [String(idMercadoPago)],
         );
@@ -221,7 +221,7 @@ export class PagosRepository {
         }
       }
 
-      // 5. Calcular cuánto se pagó realmente por la cuota.
+      // 5. Calcular total pagado.
       const totalPagadoResult = await client.query(
         `
         SELECT
@@ -229,7 +229,7 @@ export class PagosRepository {
         FROM public.pago p
         WHERE p.id_cuota = $1
           AND LOWER(TRIM(COALESCE(p.estado, '')))
-            IN ('aprobado', 'approved');
+            IN ('aprobado', 'approved')
         `,
         [idCuota],
       );
@@ -243,7 +243,7 @@ export class PagosRepository {
         Number((montoCuota - totalPagado).toFixed(2)),
       );
 
-      // 6. Determinar el estado actualizado de la cuota.
+      // 6. Determinar estado de cuota.
       let estadoCuota: string;
 
       if (totalPagado >= montoCuota) {
@@ -258,28 +258,26 @@ export class PagosRepository {
         `
         UPDATE public.cuota
         SET estado = $2
-        WHERE id_cuota = $1;
+        WHERE id_cuota = $1
         `,
         [idCuota, estadoCuota],
       );
 
-      // 7. Calcular y acreditar créditos solamente si la cuota está pagada.
-      const VALOR_POR_CREDITO = 2500;
-      const ID_TIPO_CREDITO_CUOTA = 2;
+      // 7. Calcular y acreditar créditos.
+      const VALOR_POR_CREDITO = this.VALOR_POR_CREDITO;
+      const ID_TIPO_CREDITO_CUOTA =
+        this.ID_TIPO_CREDITO_CUOTA;
 
       let creditosCalculados = 0;
       let creditosAcreditados = 0;
       let acreditacionNueva = false;
 
       if (estadoCuota === 'Pagado') {
-        // Se calcula sobre el importe final de la cuota mensual.
         creditosCalculados = Math.floor(
           montoCuota / VALOR_POR_CREDITO,
         );
 
         if (creditosCalculados > 0) {
-          // 8. Intentar acreditar los créditos.
-          // El índice único sobre id_cuota impide duplicaciones.
           const movimientoInsertado = await client.query(
             `
             INSERT INTO public.movimiento_credito (
@@ -305,7 +303,7 @@ export class PagosRepository {
             ON CONFLICT (id_cuota)
               WHERE id_cuota IS NOT NULL
             DO NOTHING
-            RETURNING cantidad;
+            RETURNING cantidad
             `,
             [
               idAlumno,
@@ -317,15 +315,12 @@ export class PagosRepository {
           );
 
           if (movimientoInsertado.rows.length > 0) {
-            // Se acreditaron créditos nuevos.
             creditosAcreditados = Number(
               movimientoInsertado.rows[0].cantidad,
             );
 
             acreditacionNueva = true;
           } else {
-            // 9. Ya existía un movimiento para esta cuota.
-            // Recuperarlo evita acreditar créditos nuevamente.
             const movimientoExistente = await client.query(
               `
               SELECT
@@ -333,7 +328,7 @@ export class PagosRepository {
                 cantidad
               FROM public.movimiento_credito
               WHERE id_cuota = $1
-              LIMIT 1;
+              LIMIT 1
               `,
               [idCuota],
             );
@@ -355,13 +350,16 @@ export class PagosRepository {
               );
             }
 
-            creditosAcreditados = Number(movimiento.cantidad);
+            creditosAcreditados = Number(
+              movimiento.cantidad,
+            );
+
             acreditacionNueva = false;
           }
         }
       }
 
-      // 10. Devolver el resultado completo.
+      // 8. Devolver resultado.
       return {
         id_pago: Number(pago.id_pago),
         id_cuota: idCuota,
