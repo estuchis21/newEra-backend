@@ -1,16 +1,22 @@
+
 import {
-  ConflictException,
   Injectable,
   NotFoundException,
+  BadRequestException,
 } from '@nestjs/common';
+
 import { DatabaseService } from '../../database/database.service';
 
 @Injectable()
 export class AsistenciasRepository {
-  constructor(private readonly databaseService: DatabaseService) {}
+  constructor(
+    private readonly databaseService: DatabaseService,
+  ) {}
 
-  
-  
+  // ============================================================
+  // CONSULTAR ASISTENCIAS DE UN ALUMNO
+  // ============================================================
+
   async verAsistencias(idAlumno: number) {
     const result = await this.databaseService.query(
       `
@@ -18,16 +24,15 @@ export class AsistenciasRepository {
         a.id_asistencia,
         a.id_alumno,
         a.id_clase,
-        a.estado AS estado,
+        a.estado,
         a.observaciones,
         c.fecha,
         c.hora_inicio,
         c.hora_fin,
-        c.estado AS estado_clase,
-        tc.tipo AS tipo_clase,
         c.id_grupo,
+        tc.tipo AS tipo_clase,
         d.disciplina,
-        CONCAT(d.disciplina, ' - ', g.nivel) AS grupo
+        g.nivel
       FROM asistencia a
       INNER JOIN clase c
         ON c.id_clase = a.id_clase
@@ -38,7 +43,7 @@ export class AsistenciasRepository {
       LEFT JOIN disciplinas d
         ON d.id_disciplina = g.id_disciplina
       WHERE a.id_alumno = $1
-      ORDER BY c.fecha DESC, c.hora_inicio DESC;
+      ORDER BY c.fecha DESC, c.hora_inicio DESC
       `,
       [idAlumno],
     );
@@ -46,8 +51,14 @@ export class AsistenciasRepository {
     return result.rows;
   }
 
+  // ============================================================
+  // CONSULTAR ASISTENCIA DE UN ALUMNO EN UNA CLASE
+  // ============================================================
 
-  async verAsistenciaAlumnoClase(idAlumno: number, idClase: number) {
+  async verAsistenciaAlumnoClase(
+    idAlumno: number,
+    idClase: number,
+  ) {
     const result = await this.databaseService.query(
       `
       SELECT
@@ -60,17 +71,26 @@ export class AsistenciasRepository {
         c.hora_inicio,
         c.hora_fin
       FROM asistencia a
-      INNER JOIN clase c ON c.id_clase = a.id_clase
+      INNER JOIN clase c
+        ON c.id_clase = a.id_clase
       WHERE a.id_alumno = $1
         AND a.id_clase = $2
+      LIMIT 1
       `,
       [idAlumno, idClase],
     );
 
-    return result.rows;
+    return result.rows[0] ?? null;
   }
 
-  async buscarAsistencia(idAlumno: number, idClase: number) {
+  // ============================================================
+  // BUSCAR ASISTENCIA
+  // ============================================================
+
+  async buscarAsistencia(
+    idAlumno: number,
+    idClase: number,
+  ) {
     const result = await this.databaseService.query(
       `
       SELECT *
@@ -85,12 +105,22 @@ export class AsistenciasRepository {
     return result.rows[0] ?? null;
   }
 
+  // ============================================================
+  // REGISTRAR O ACTUALIZAR ASISTENCIA
+  // ============================================================
+
   async registrarAsistencia(
     idAlumno: number,
     idClase: number,
     estado: string,
     observaciones = '',
   ) {
+    if (!['presente', 'ausente'].includes(estado)) {
+      throw new BadRequestException(
+        'El estado debe ser presente o ausente.',
+      );
+    }
+
     try {
       const result = await this.databaseService.query(
         `
@@ -101,23 +131,31 @@ export class AsistenciasRepository {
           observaciones
         )
         VALUES ($1, $2, $3, $4)
-        RETURNING id_asistencia
+        ON CONFLICT (id_alumno, id_clase)
+        DO UPDATE SET
+          estado = EXCLUDED.estado,
+          observaciones = EXCLUDED.observaciones
+        RETURNING
+          id_asistencia,
+          id_alumno,
+          id_clase,
+          estado,
+          observaciones
         `,
-        [idAlumno, idClase, estado, observaciones || null],
+        [
+          idAlumno,
+          idClase,
+          estado,
+          observaciones || null,
+        ],
       );
 
       return {
         success: true,
-        idAsistencia: result.rows[0].id_asistencia,
-        message: 'Asistencia registrada correctamente.',
+        mensaje: 'Asistencia registrada o actualizada correctamente.',
+        ...result.rows[0],
       };
     } catch (error: any) {
-      if (error?.code === '23505') {
-        throw new ConflictException(
-          `Ya existe una asistencia para el alumno ${idAlumno} y la clase ${idClase}.`,
-        );
-      }
-
       if (error?.code === '23503') {
         throw new NotFoundException(
           'El alumno o la clase indicada no existe.',
@@ -128,7 +166,10 @@ export class AsistenciasRepository {
     }
   }
 
-  // Se mantiene el método por compatibilidad con los servicios existentes.
+  // ============================================================
+  // REGISTRAR ASISTENCIA CON RUTINA ANTERIOR
+  // ============================================================
+
   async registrarAsistenciaConRutinaAnterior(
     idAlumno: number,
     idClase: number,
@@ -143,91 +184,109 @@ export class AsistenciasRepository {
     );
   }
 
-  
+  // ============================================================
+  // ASISTENCIAS POR GRUPO Y PROFESOR
+  // ============================================================
+
   async obtenerAsistenciasPorGrupoYProfesor(
-      idGrupo: number,
-      idProfesor: number,
+    idGrupo: number,
+    idProfesor: number,
   ) {
-      const query = `
-          SELECT
-              a.id_asistencia,
-              a.id_alumno,
-              a.id_clase,
-              a.estado AS estado_asistencia,
-              a.observaciones,
-              c.fecha,
-              c.hora_inicio,
-              c.hora_fin,
-              g.id_grupo,
-              p.id_profesor,
-              up.nombre AS nombre_profesor,
-              up.apellido AS apellido_profesor,
-              ua.nombre AS nombre_alumno,
-              ua.apellido AS apellido_alumno
-          FROM asistencia a
-          INNER JOIN clase c
-              ON c.id_clase = a.id_clase
-          INNER JOIN grupos g
-              ON g.id_grupo = c.id_grupo
-          INNER JOIN profesores p
-              ON p.id_profesor = g.id_profesor
-          INNER JOIN users up
-              ON up.id_usuario = p.id_usuario
-          INNER JOIN alumnos al
-              ON al.id_alumno = a.id_alumno
-          INNER JOIN users ua
-              ON ua.id_usuario = al.id_usuario
-          WHERE g.id_grupo = $1
-            AND p.id_profesor = $2
-          ORDER BY c.fecha DESC, ua.apellido, ua.nombre;
-      `;
+    const result = await this.databaseService.query(
+      `
+      SELECT
+        a.id_asistencia,
+        a.id_alumno,
+        a.id_clase,
+        a.estado,
+        a.observaciones,
+        c.fecha,
+        c.hora_inicio,
+        c.hora_fin,
+        c.id_grupo,
+        tc.tipo AS tipo_clase,
+        d.disciplina,
+        g.nivel,
+        u.nombre,
+        u.apellido
+      FROM asistencia a
+      INNER JOIN clase c
+        ON c.id_clase = a.id_clase
+      INNER JOIN grupos g
+        ON g.id_grupo = c.id_grupo
+      INNER JOIN disciplinas d
+        ON d.id_disciplina = g.id_disciplina
+      INNER JOIN tipos_clase tc
+        ON tc.id_tipo_clase = c.id_tipo_clase
+      INNER JOIN alumnos al
+        ON al.id_alumno = a.id_alumno
+      INNER JOIN users u
+        ON u.id_usuario = al.id_usuario
+      WHERE c.id_grupo = $1
+        AND g.id_profesor = $2
+      ORDER BY
+        c.fecha DESC,
+        c.hora_inicio,
+        u.apellido,
+        u.nombre
+      `,
+      [idGrupo, idProfesor],
+    );
 
-      const result = await this.databaseService.query(query, [
-          idGrupo,
-          idProfesor,
-      ]);
-
-      return result.rows;
+    return result.rows;
   }
 
+  // ============================================================
+  // ASISTENCIAS DE TODOS LOS ALUMNOS DE UNA CLASE
+  // ============================================================
 
-  
-async obtenerAsistenciasPorClase(idClase: number) {
-    const query = `
-        SELECT
-            al.id_alumno,
-            ua.nombre AS nombre_alumno,
-            ua.apellido AS apellido_alumno,
-            c.id_clase,
-            c.fecha,
-            a.id_asistencia,
-            a.estado AS estado_asistencia,
-            a.observaciones
-        FROM clase c
-        INNER JOIN inscripcion i
-            ON i.id_grupo = c.id_grupo
-           AND i.estado = 'Activo'
-        INNER JOIN alumnos al
-            ON al.id_alumno = i.id_alumno
-        INNER JOIN users ua
-            ON ua.id_usuario = al.id_usuario
-        LEFT JOIN asistencia a
-            ON a.id_alumno = al.id_alumno
-           AND a.id_clase = c.id_clase
-        WHERE c.id_clase = $1
-        ORDER BY ua.apellido, ua.nombre;
-    `;
+  async obtenerAsistenciasPorClase(idClase: number) {
+    const result = await this.databaseService.query(
+      `
+      SELECT
+        al.id_alumno,
+        u.id_usuario,
+        u.nombre,
+        u.apellido,
+        a.id_asistencia,
+        a.id_clase,
+        a.estado,
+        a.observaciones,
+        c.fecha,
+        c.hora_inicio,
+        c.hora_fin,
+        CASE
+          WHEN a.id_asistencia IS NULL THEN FALSE
+          ELSE TRUE
+        END AS registrada
+      FROM clase c
+      INNER JOIN inscripciones i
+        ON i.id_grupo = c.id_grupo
+      INNER JOIN alumnos al
+        ON al.id_alumno = i.id_alumno
+      INNER JOIN users u
+        ON u.id_usuario = al.id_usuario
+      LEFT JOIN asistencia a
+        ON a.id_alumno = al.id_alumno
+        AND a.id_clase = c.id_clase
+      WHERE c.id_clase = $1
+        AND i.estado = 'Activa'
+      ORDER BY u.apellido, u.nombre
+      `,
+      [idClase],
+    );
 
-    const result = await this.databaseService.query(query, [idClase]);
+    return result.rows;
+  }
 
-    return result.rows.map((row) => ({
-        ...row,
-        registrada: row.id_asistencia !== null,
-    }));
-}
+  // ============================================================
+  // ELIMINAR ASISTENCIA
+  // ============================================================
 
-
-  async eliminarAsistencia(idAlumno: number, idClase: number) {
+  async eliminarAsistencia(
+    idAlumno: number,
+    idClase: number,
+  ) {
     const result = await this.databaseService.query(
       `
       DELETE FROM asistencia
@@ -238,14 +297,12 @@ async obtenerAsistenciasPorClase(idClase: number) {
       [idAlumno, idClase],
     );
 
-    const eliminada = (result.rowCount ?? 0) > 0;
-
     return {
-      success: true,
-      eliminada,
-      message: eliminada
-        ? 'Asistencia eliminada correctamente.'
-        : 'No se encontró la asistencia indicada.',
+      success: (result.rowCount ?? 0) > 0,
+      mensaje:
+        (result.rowCount ?? 0) > 0
+          ? 'Asistencia eliminada correctamente.'
+          : 'No se encontró la asistencia.',
     };
   }
 }
