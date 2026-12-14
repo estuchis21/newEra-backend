@@ -3,6 +3,7 @@ import {
   Injectable,
   BadRequestException,
 } from '@nestjs/common';
+
 import { DatabaseService } from '../../database/database.service';
 
 @Injectable()
@@ -44,6 +45,10 @@ export class ClasesRepository {
 
   // ============================================================
   // GENERAR CLASES SEMANALES AUTOMÁTICAMENTE
+  //
+  // Genera las clases de los próximos 7 días.
+  // Utiliza los días y horarios configurados en horario_grupo.
+  // No duplica clases existentes.
   // ============================================================
 
   async generarClasesSemanales(
@@ -78,6 +83,7 @@ export class ClasesRepository {
             INTERVAL '1 day'
           )::date AS fecha
       ),
+
       clases_programadas AS (
         SELECT
           $1::integer AS id_grupo,
@@ -108,6 +114,7 @@ export class ClasesRepository {
             'a'
           )
       )
+
       INSERT INTO clase (
         id_grupo,
         id_tipo_clase,

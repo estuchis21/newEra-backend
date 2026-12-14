@@ -1,3 +1,4 @@
+
 import { Module } from '@nestjs/common';
 
 import { ClasesCronService } from './clases-cron.service';
@@ -6,14 +7,14 @@ import { ClasesRepository } from './clases.repository/clases.repository';
 import { ClasesService } from './clases.service';
 
 @Module({
-    controllers: [
-        ClasesController,
-    ],
+  controllers: [
+    ClasesController,
+  ],
 
-    providers: [
-        ClasesService,
-        ClasesRepository,
-        ClasesCronService,
-    ],
+  providers: [
+    ClasesService,
+    ClasesRepository,
+    ClasesCronService,
+  ],
 })
 export class ClasesModule {}
