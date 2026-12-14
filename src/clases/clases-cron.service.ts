@@ -1,33 +1,39 @@
 
-import { Injectable, Logger } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
+import {
+  Injectable,
+  Logger,
+} from '@nestjs/common';
+
+import {
+  Cron,
+} from '@nestjs/schedule';
+
 import { DatabaseService } from '../database/database.service';
 
 @Injectable()
 export class ClasesCronService {
 
-  private readonly logger = new Logger(ClasesCronService.name);
+  private readonly logger = new Logger(
+    ClasesCronService.name,
+  );
 
   constructor(
     private readonly databaseService: DatabaseService,
   ) {}
 
   // ============================================================
-  // GENERAR CLASES SEMANALES
+  // GENERAR CLASES DEL DÍA AUTOMÁTICAMENTE
   //
-  // Todos los días a las 00:05.
-  // Genera las clases de los próximos 7 días.
-  // Respeta el tipo de clase de cada horario.
+  // Se ejecuta cada minuto.
+  // Crea las clases correspondientes al día actual.
+  // Respeta los horarios y tipos configurados.
+  // No genera duplicados.
   // ============================================================
 
-  @Cron('5 0 * * *', {
+  @Cron('* * * * *', {
     timeZone: 'America/Argentina/Buenos_Aires',
   })
-  async generarClasesSemanales(): Promise<void> {
-
-    this.logger.log(
-      'Iniciando generación automática de clases...',
-    );
+  async generarClasesDelDia(): Promise<void> {
 
     try {
 
@@ -41,16 +47,6 @@ export class ClasesCronService {
             )::date AS fecha
         ),
 
-        fechas AS (
-          SELECT
-            generate_series(
-              f.fecha,
-              f.fecha + 6,
-              INTERVAL '1 day'
-            )::date AS fecha
-          FROM fecha_actual f
-        ),
-
         clases_programadas AS (
           SELECT
             h.id_grupo,
@@ -58,10 +54,19 @@ export class ClasesCronService {
             f.fecha,
             h.hora_inicio,
             h.hora_fin
-          FROM fechas f
-          INNER JOIN horario_grupo h
-            ON
-              CASE EXTRACT(ISODOW FROM f.fecha)::integer
+          FROM horario_grupo h
+          CROSS JOIN fecha_actual f
+
+          INNER JOIN grupos g
+            ON g.id_grupo = h.id_grupo
+
+          WHERE
+            g.activo = TRUE
+
+            AND h.id_tipo_clase IN (2, 3)
+
+            AND CASE
+              EXTRACT(ISODOW FROM f.fecha)::integer
                 WHEN 1 THEN 'lunes'
                 WHEN 2 THEN 'martes'
                 WHEN 3 THEN 'miercoles'
@@ -69,21 +74,16 @@ export class ClasesCronService {
                 WHEN 5 THEN 'viernes'
                 WHEN 6 THEN 'sabado'
                 WHEN 7 THEN 'domingo'
-              END =
+            END =
+            REPLACE(
               REPLACE(
-                REPLACE(
-                  LOWER(TRIM(h.dia_semana)),
-                  'é',
-                  'e'
-                ),
-                'á',
-                'a'
-              )
-          INNER JOIN grupos g
-            ON g.id_grupo = h.id_grupo
-          WHERE
-            h.id_tipo_clase IN (2, 3)
-            AND g.activo = TRUE
+                LOWER(TRIM(h.dia_semana)),
+                'é',
+                'e'
+              ),
+              'á',
+              'a'
+            )
         ),
 
         clases_insertadas AS (
@@ -95,6 +95,7 @@ export class ClasesCronService {
             hora_fin,
             estado
           )
+
           SELECT
             cp.id_grupo,
             cp.id_tipo_clase,
@@ -102,14 +103,17 @@ export class ClasesCronService {
             cp.hora_inicio,
             cp.hora_fin,
             'Pendiente'
+
           FROM clases_programadas cp
-          WHERE NOT EXISTS (
-            SELECT 1
-            FROM clase c
-            WHERE c.id_grupo = cp.id_grupo
-              AND c.fecha = cp.fecha
-              AND c.hora_inicio = cp.hora_inicio
+
+          ON CONFLICT (
+            id_grupo,
+            fecha,
+            hora_inicio
           )
+          WHERE id_grupo IS NOT NULL
+          DO NOTHING
+
           RETURNING id_clase
         )
 
@@ -120,23 +124,33 @@ export class ClasesCronService {
       );
 
       const cantidad =
-        result.rows[0]?.cantidad_generada ?? 0;
+        Number(result.rows[0]?.cantidad_generada ?? 0);
 
-      this.logger.log(
-        `Generación finalizada. Clases creadas: ${cantidad}`,
-      );
+      if (cantidad > 0) {
+
+        this.logger.log(
+          `Se generaron ${cantidad} clases automáticamente.`,
+        );
+
+      }
 
     } catch (error) {
 
       this.logger.error(
-        'Error al generar las clases.',
-        error instanceof Error ? error.stack : String(error),
+        'Error al generar las clases del día.',
+        error instanceof Error
+          ? error.stack
+          : String(error),
       );
+
     }
   }
 
   // ============================================================
-  // FINALIZAR CLASES
+  // FINALIZAR CLASES AUTOMÁTICAMENTE
+  //
+  // Se ejecuta cada minuto.
+  // Las clases pasan a Realizada cuando termina su horario.
   // ============================================================
 
   @Cron('* * * * *', {
@@ -154,8 +168,11 @@ export class ClasesCronService {
 
       this.logger.error(
         'Error al finalizar las clases.',
-        error instanceof Error ? error.stack : String(error),
+        error instanceof Error
+          ? error.stack
+          : String(error),
       );
+
     }
   }
 }
