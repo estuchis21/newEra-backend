@@ -12,7 +12,16 @@ export class DisciplinasRepository {
   }
 
   async crearDisciplina(dto: CreateDisciplinaDto) {
-    await this.databaseService.query(`CALL insertar_disciplina($1)`, [dto.disciplina]);
+      const result = await this.databaseService.query(
+          `
+          INSERT INTO public.disciplinas (disciplina)
+          VALUES ($1)
+          RETURNING id_disciplina, disciplina;
+          `,
+          [dto.disciplina],
+      );
+
+      return result.rows[0];
   }
 
   async existeDisciplinaNombre(disciplina: string) {
