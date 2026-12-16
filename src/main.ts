@@ -1,16 +1,16 @@
+
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-
 import { ValidationPipe } from '@nestjs/common';
-
+import { HttpExceptionFilter } from './common/http-exception.filter';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
-  // 1. Prefijo global para todas las rutas del backend (/api)
+  // Prefijo global
   app.setGlobalPrefix('api');
 
-  // Dentro de bootstrap(), antes de app.listen():
+  // Validaciones globales
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,
@@ -19,15 +19,20 @@ async function bootstrap() {
     }),
   );
 
-  // 2. Configuración de CORS dinámica
+  // Filtro global de errores
+  app.useGlobalFilters(new HttpExceptionFilter());
+
+  // Configuración CORS
   app.enableCors({
     origin: (origin, callback) => {
-      // Permitir peticiones sin origen (como Postman, cURL o servidor a servidor)
-      if (!origin) return callback(null, true);
+      // Permitir peticiones sin origen
+      if (!origin) {
+        return callback(null, true);
+      }
 
       const isAllowed =
         origin.startsWith('http://localhost') ||
-        /\.vercel\.app$/.test(origin); // Permite cualquier subdominio de Vercel
+        /\.vercel\.app$/.test(origin);
 
       if (isAllowed) {
         callback(null, true);
@@ -39,7 +44,7 @@ async function bootstrap() {
     credentials: true,
   });
 
-  // 3. Puerto de escucha (Render asigna process.env.PORT dinámicamente)
+  // Puerto de Render o local
   await app.listen(process.env.PORT || 3000);
 }
 
