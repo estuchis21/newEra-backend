@@ -9,6 +9,13 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 
+interface PostgreSQLError extends Error {
+  code?: string;
+  detail?: string;
+  constraint?: string;
+  routine?: string;
+}
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
@@ -20,7 +27,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const request = ctx.getRequest<Request>();
 
     let statusCode = HttpStatus.INTERNAL_SERVER_ERROR;
-    let message = 'Ocurrió un error inesperado. Intente nuevamente más tarde.';
+    let message =
+      'Ocurrió un error inesperado. Intentá nuevamente más tarde.';
     let error = 'Internal Server Error';
 
     if (exception instanceof HttpException) {
@@ -48,12 +56,27 @@ export class HttpExceptionFilter implements ExceptionFilter {
         error = data.error ?? exception.name;
       }
     } else {
-      // El detalle completo queda únicamente en los logs del backend.
-      this.logger.error(
-        exception instanceof Error
-          ? exception.stack
-          : String(exception),
-      );
+      const pgError = exception as PostgreSQLError;
+
+      const pgMessage =
+        exception instanceof Error ? exception.message : '';
+
+      // Errores de negocio lanzados desde PostgreSQL.
+      if (
+        pgError?.code === 'P0001' &&
+        this.esMensajeDeNegocio(pgMessage)
+      ) {
+        statusCode = HttpStatus.BAD_REQUEST;
+        message = pgMessage;
+        error = 'Business Rule Error';
+      } else {
+        // El detalle técnico queda exclusivamente en los logs.
+        this.logger.error(
+          exception instanceof Error
+            ? exception.stack
+            : String(exception),
+        );
+      }
     }
 
     response.status(statusCode).json({
@@ -63,5 +86,30 @@ export class HttpExceptionFilter implements ExceptionFilter {
       timestamp: new Date().toISOString(),
       path: request.url,
     });
+  }
+
+  private esMensajeDeNegocio(message: string): boolean {
+    const mensajesInternos = [
+      'duplicate key value',
+      'violates foreign key constraint',
+      'violates unique constraint',
+      'syntax error',
+      'permission denied',
+      'does not exist',
+      'connection refused',
+      'password authentication failed',
+      'invalid input syntax',
+      'relation ',
+      'column ',
+    ];
+
+    const normalized = message.toLowerCase();
+
+    return (
+      message.trim().length > 0 &&
+      !mensajesInternos.some((item) =>
+        normalized.includes(item),
+      )
+    );
   }
 }
