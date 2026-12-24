@@ -7,33 +7,61 @@ import {
 } from '@nestjs/common';
 
 import { CreditosRepository } from './creditos.repository';
+import { MercadopagoService } from '../integrations/mercadopago/mercadopago.service';
 
 @Injectable()
 export class CreditosService {
   constructor(
     private readonly creditosRepository: CreditosRepository,
+    private readonly mercadopagoService: MercadopagoService,
   ) {}
 
+  async obtenerPaquetesLibres() {
+    try {
+      const paquetes =
+        await this.creditosRepository.paquetesLibres();
+
+      return { paquetes };
+    } catch {
+      throw new InternalServerErrorException(
+        'No se pudieron obtener los paquetes de clases libres.',
+      );
+    }
+  }
+
   async obtenerSaldo(idAlumno: number) {
-    if (!Number.isInteger(idAlumno) || idAlumno <= 0) {
+    if (!Number.isSafeInteger(idAlumno) || idAlumno <= 0) {
       throw new BadRequestException(
         'El ID del alumno debe ser un entero positivo.',
       );
     }
 
-    const saldo =
-      await this.creditosRepository.saldoPorAlumno(idAlumno);
+    try {
+      const existe =
+        await this.creditosRepository.existeAlumno(idAlumno);
 
-    if (!saldo || saldo.length === 0) {
-      throw new NotFoundException(
-        'No se encontraron créditos para este alumno.',
+      if (!existe) {
+        throw new NotFoundException(
+          `No existe el alumno ${idAlumno}.`,
+        );
+      }
+
+      const creditos =
+        await this.creditosRepository.saldoPorAlumno(idAlumno);
+
+      return {
+        idAlumno,
+        creditos,
+      };
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        throw error;
+      }
+
+      throw new InternalServerErrorException(
+        'No se pudo consultar el saldo de créditos.',
       );
     }
-
-    return {
-      idAlumno,
-      creditos: saldo,
-    };
   }
 
   async comprarPaquete(
@@ -41,9 +69,9 @@ export class CreditosService {
     idPaquete: number,
   ) {
     if (
-      !Number.isInteger(idAlumno) ||
+      !Number.isSafeInteger(idAlumno) ||
       idAlumno <= 0 ||
-      !Number.isInteger(idPaquete) ||
+      !Number.isSafeInteger(idPaquete) ||
       idPaquete <= 0
     ) {
       throw new BadRequestException(
@@ -52,23 +80,91 @@ export class CreditosService {
     }
 
     try {
-      await this.creditosRepository.comprarPaquete(
-        idAlumno,
-        idPaquete,
+      const alumno =
+        await this.creditosRepository.obtenerDatosAlumno(idAlumno);
+
+      if (!alumno) {
+        throw new NotFoundException(
+          'No existe el alumno o no tiene un usuario asociado.',
+        );
+      }
+
+      if (!alumno.email?.trim()) {
+        throw new BadRequestException(
+          'El alumno no tiene un email registrado.',
+        );
+      }
+
+      const paquete =
+        await this.creditosRepository.existePaqueteLibre(idPaquete);
+
+      if (!paquete) {
+        throw new NotFoundException(
+          'El paquete seleccionado no existe o no está disponible.',
+        );
+      }
+
+      const compra =
+        await this.creditosRepository.registrarCompraPendiente(
+          idAlumno,
+          idPaquete,
+        );
+
+      if (!compra) {
+        throw new NotFoundException(
+          'No se pudo registrar la compra seleccionada.',
+        );
+      }
+
+      const nombre =
+        `${alumno.nombre ?? ''} ${alumno.apellido ?? ''}`.trim();
+
+      const preference =
+        await this.mercadopagoService.crearPreferenciaCreditos(
+          Number(compra.id_compra),
+          Number(compra.cantidad_creditos),
+          Number(compra.precio_pagado),
+          nombre,
+          alumno.email.trim(),
+        );
+
+      if (!preference?.id || !preference?.init_point) {
+        throw new InternalServerErrorException(
+          'Mercado Pago no devolvió una preferencia válida.',
+        );
+      }
+
+      await this.creditosRepository.guardarPreferencia(
+        Number(compra.id_compra),
+        String(preference.id),
       );
 
       return {
-        mensaje: 'Compra de créditos registrada correctamente.',
-        idAlumno,
-        idPaquete,
+        success: true,
+        mensaje: 'Compra registrada. Redirigiendo a Mercado Pago.',
+        compra: {
+          idCompra: compra.id_compra,
+          idAlumno: compra.id_alumno,
+          idPaquete: compra.id_paquete,
+          cantidadCreditos: compra.cantidad_creditos,
+          precio: compra.precio_pagado,
+          estado: compra.estado,
+        },
+        preferenceId: preference.id,
+        init_point: preference.init_point,
+        sandbox_init_point: preference.sandbox_init_point,
       };
     } catch (error) {
-      if (error instanceof BadRequestException) {
+      if (
+        error instanceof BadRequestException ||
+        error instanceof NotFoundException ||
+        error instanceof InternalServerErrorException
+      ) {
         throw error;
       }
 
       throw new InternalServerErrorException(
-        'No se pudo registrar la compra de créditos.',
+        'No se pudo iniciar la compra de créditos.',
       );
     }
   }

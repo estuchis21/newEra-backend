@@ -1,4 +1,11 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+
+import {
+  Injectable,
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
+
 import { DatabaseService } from '../database/database.service';
 
 @Injectable()
@@ -7,19 +14,45 @@ export class CreditosRepository {
     private readonly databaseService: DatabaseService,
   ) {}
 
+  async paquetesLibres() {
+    const result = await this.databaseService.query(
+      `
+      SELECT
+        id_paquete,
+        id_tipo_credito,
+        nombre,
+        cantidad_creditos,
+        precio,
+        ROUND(
+          precio / NULLIF(cantidad_creditos, 0),
+          2
+        ) AS precio_por_clase
+      FROM paquetes_creditos
+      WHERE id_tipo_credito = 1
+        AND activo = TRUE
+      ORDER BY cantidad_creditos ASC
+      `,
+    );
+
+    return result.rows;
+  }
+
   async saldoPorAlumno(idAlumno: number) {
     const result = await this.databaseService.query(
       `
       SELECT
         tc.id_tipo_credito,
         tc.nombre AS tipo_credito,
-        COALESCE(SUM(mc.cantidad), 0)::integer AS creditos_disponibles
+        COALESCE(SUM(mc.cantidad), 0)::integer
+          AS creditos_disponibles
       FROM tipos_credito tc
       LEFT JOIN movimiento_credito mc
         ON mc.id_tipo_credito = tc.id_tipo_credito
        AND mc.id_alumno = $1
       WHERE tc.activo = TRUE
-      GROUP BY tc.id_tipo_credito, tc.nombre
+      GROUP BY
+        tc.id_tipo_credito,
+        tc.nombre
       ORDER BY tc.id_tipo_credito
       `,
       [idAlumno],
@@ -28,49 +61,269 @@ export class CreditosRepository {
     return result.rows;
   }
 
-  async comprarPaquete(idAlumno: number, idPaquete: number) {
-    const alumno = await this.databaseService.query(
-      `SELECT id_alumno FROM alumnos WHERE id_alumno = $1`,
+  async existeAlumno(idAlumno: number) {
+    const result = await this.databaseService.query(
+      `
+      SELECT id_alumno
+      FROM alumnos
+      WHERE id_alumno = $1
+      `,
       [idAlumno],
     );
 
-    if (alumno.rows.length === 0) {
+    return result.rows.length > 0;
+  }
+
+  async obtenerDatosAlumno(idAlumno: number) {
+    const result = await this.databaseService.query(
+      `
+      SELECT
+        a.id_alumno,
+        u.email,
+        u.nombre,
+        u.apellido
+      FROM public.alumnos a
+      INNER JOIN public.users u
+        ON u.id_usuario = a.id_usuario
+      WHERE a.id_alumno = $1
+      LIMIT 1
+      `,
+      [idAlumno],
+    );
+
+    return result.rows[0] ?? null;
+  }
+
+  async existePaqueteLibre(idPaquete: number) {
+    const result = await this.databaseService.query(
+      `
+      SELECT
+        id_paquete,
+        id_tipo_credito,
+        nombre,
+        cantidad_creditos,
+        precio
+      FROM paquetes_creditos
+      WHERE id_paquete = $1
+        AND id_tipo_credito = 1
+        AND activo = TRUE
+      `,
+      [idPaquete],
+    );
+
+    return result.rows[0] ?? null;
+  }
+
+  async registrarCompraPendiente(
+    idAlumno: number,
+    idPaquete: number,
+  ) {
+    const result = await this.databaseService.query(
+      `
+      INSERT INTO compra_creditos (
+        id_alumno,
+        id_paquete,
+        cantidad_creditos,
+        precio_pagado,
+        estado
+      )
+      SELECT
+        $1,
+        p.id_paquete,
+        p.cantidad_creditos,
+        p.precio,
+        'Pendiente'
+      FROM paquetes_creditos p
+      WHERE p.id_paquete = $2
+        AND p.id_tipo_credito = 1
+        AND p.activo = TRUE
+      RETURNING
+        id_compra,
+        id_alumno,
+        id_paquete,
+        cantidad_creditos,
+        precio_pagado,
+        estado
+      `,
+      [idAlumno, idPaquete],
+    );
+
+    return result.rows[0] ?? null;
+  }
+
+  async guardarPreferencia(
+    idCompra: number,
+    idPreferencia: string,
+  ) {
+    const result = await this.databaseService.query(
+      `
+      UPDATE compra_creditos
+      SET id_preferencia_mp = $2
+      WHERE id_compra = $1
+        AND estado = 'Pendiente'
+      RETURNING
+        id_compra,
+        id_preferencia_mp
+      `,
+      [idCompra, idPreferencia],
+    );
+
+    if (result.rows.length === 0) {
       throw new NotFoundException(
-        `No existe el alumno ${idAlumno}.`,
+        'No se encontró una compra pendiente para guardar la preferencia.',
       );
     }
 
-    const result = await this.databaseService.query(
-      `
-      WITH paquete AS (
+    return result.rows[0];
+  }
+
+  async acreditarCompraPagada(
+    idCompra: number,
+    idMercadoPago: number,
+    montoPagado: number,
+    moneda: string,
+    idPreferencia: string,
+  ) {
+    return this.databaseService.transaction(async (client) => {
+      const compraResult = await client.query(
+        `
         SELECT
-          id_paquete,
-          id_tipo_credito,
-          cantidad_creditos,
-          precio
-        FROM paquetes_creditos
-        WHERE id_paquete = $2
-          AND activo = TRUE
-      ),
-      compra AS (
-        INSERT INTO compra_creditos (
-          id_alumno,
-          id_paquete,
-          cantidad_creditos,
-          precio_pagado,
-          estado
-        )
-        SELECT
-          $1,
-          p.id_paquete,
-          p.cantidad_creditos,
-          p.precio,
-          'Pagado'
-        FROM paquete p
-        RETURNING id_compra, id_alumno, id_paquete,
-                  cantidad_creditos, precio_pagado
-      ),
-      movimiento AS (
+          cc.id_compra,
+          cc.id_alumno,
+          cc.id_paquete,
+          cc.cantidad_creditos,
+          cc.precio_pagado,
+          cc.estado,
+          cc.id_pago_mp,
+          cc.id_preferencia_mp,
+          pc.id_tipo_credito
+        FROM compra_creditos cc
+        INNER JOIN paquetes_creditos pc
+          ON pc.id_paquete = cc.id_paquete
+        WHERE cc.id_compra = $1
+        FOR UPDATE OF cc
+        `,
+        [idCompra],
+      );
+
+      const compra = compraResult.rows[0];
+
+      if (!compra) {
+        throw new NotFoundException(
+          'La compra de créditos no existe.',
+        );
+      }
+
+      if (Number(compra.id_tipo_credito) !== 1) {
+        throw new BadRequestException(
+          'La compra no corresponde a créditos libres.',
+        );
+      }
+
+      if (moneda !== 'ARS') {
+        throw new BadRequestException(
+          'La moneda del pago no es ARS.',
+        );
+      }
+
+      if (
+        !compra.id_preferencia_mp ||
+        compra.id_preferencia_mp !== idPreferencia
+      ) {
+        throw new ConflictException(
+          'La preferencia de Mercado Pago no coincide con la compra.',
+        );
+      }
+
+      const montoEsperado = Number(compra.precio_pagado);
+
+      if (
+        !Number.isFinite(montoPagado) ||
+        !Number.isFinite(montoEsperado) ||
+        Math.abs(montoPagado - montoEsperado) > 0.01
+      ) {
+        throw new BadRequestException(
+          'El importe aprobado no coincide con el importe de la compra.',
+        );
+      }
+
+      const idPago = String(idMercadoPago);
+
+      if (compra.estado === 'Pagado') {
+        if (compra.id_pago_mp !== idPago) {
+          throw new ConflictException(
+            'La compra ya fue asociada a otro pago.',
+          );
+        }
+
+        const movimientoExistente = await client.query(
+          `
+          SELECT id_movimiento
+          FROM movimiento_credito
+          WHERE id_compra = $1
+            AND tipo = 'COMPRA'
+          LIMIT 1
+          `,
+          [idCompra],
+        );
+
+        if (movimientoExistente.rows.length === 0) {
+          throw new ConflictException(
+            'La compra figura pagada, pero no tiene movimiento de créditos.',
+          );
+        }
+
+        return {
+          acreditado: false,
+          duplicado: true,
+          idCompra,
+          idAlumno: compra.id_alumno,
+          cantidadCreditos: compra.cantidad_creditos,
+          idMovimiento:
+            movimientoExistente.rows[0].id_movimiento,
+        };
+      }
+
+      if (compra.estado !== 'Pendiente') {
+        throw new ConflictException(
+          'La compra no está pendiente de pago.',
+        );
+      }
+
+      if (
+        compra.id_pago_mp &&
+        compra.id_pago_mp !== idPago
+      ) {
+        throw new ConflictException(
+          'La compra ya tiene asociado otro pago.',
+        );
+      }
+
+      const actualizacion = await client.query(
+        `
+        UPDATE compra_creditos
+        SET
+          estado = 'Pagado',
+          id_pago_mp = $2
+        WHERE id_compra = $1
+          AND estado = 'Pendiente'
+          AND (
+            id_pago_mp IS NULL
+            OR id_pago_mp = $2
+          )
+        RETURNING id_compra
+        `,
+        [idCompra, idPago],
+      );
+
+      if (actualizacion.rows.length === 0) {
+        throw new ConflictException(
+          'No se pudo actualizar el estado de la compra.',
+        );
+      }
+
+      const movimiento = await client.query(
+        `
         INSERT INTO movimiento_credito (
           id_alumno,
           id_tipo_credito,
@@ -79,35 +332,25 @@ export class CreditosRepository {
           tipo,
           descripcion
         )
-        SELECT
-          c.id_alumno,
-          p.id_tipo_credito,
-          c.id_compra,
-          c.cantidad_creditos,
-          'COMPRA',
-          'Compra de paquete de créditos'
-        FROM compra c
-        INNER JOIN paquete p ON p.id_paquete = c.id_paquete
+        VALUES ($1, 1, $2, $3, 'COMPRA', $4)
         RETURNING id_movimiento
-      )
-      SELECT
-        c.id_compra,
-        c.id_alumno,
-        c.id_paquete,
-        c.cantidad_creditos,
-        c.precio_pagado
-      FROM compra c
-      CROSS JOIN movimiento
-      `,
-      [idAlumno, idPaquete],
-    );
-
-    if (result.rows.length === 0) {
-      throw new NotFoundException(
-        `No existe el paquete activo ${idPaquete}.`,
+        `,
+        [
+          compra.id_alumno,
+          idCompra,
+          compra.cantidad_creditos,
+          `Compra de ${compra.cantidad_creditos} créditos libres`,
+        ],
       );
-    }
 
-    return result.rows[0];
+      return {
+        acreditado: true,
+        duplicado: false,
+        idCompra,
+        idAlumno: compra.id_alumno,
+        cantidadCreditos: compra.cantidad_creditos,
+        idMovimiento: movimiento.rows[0].id_movimiento,
+      };
+    });
   }
 }

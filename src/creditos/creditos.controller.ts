@@ -8,6 +8,7 @@ import {
   ParseIntPipe,
   HttpCode,
   HttpStatus,
+  BadRequestException,
 } from '@nestjs/common';
 
 import { CreditosService } from './creditos.service';
@@ -22,7 +23,11 @@ export class CreditosController {
     private readonly creditosService: CreditosService,
   ) {}
 
-  // GET /creditos/alumno/1/saldo
+  @Get('paquetes-libres')
+  obtenerPaquetesLibres() {
+    return this.creditosService.obtenerPaquetesLibres();
+  }
+
   @Get('alumno/:idAlumno/saldo')
   obtenerSaldo(
     @Param('idAlumno', ParseIntPipe) idAlumno: number,
@@ -30,17 +35,23 @@ export class CreditosController {
     return this.creditosService.obtenerSaldo(idAlumno);
   }
 
-  // POST /creditos/alumno/1/comprar
-  // Body: { "idPaquete": 1 }
   @Post('alumno/:idAlumno/comprar')
   @HttpCode(HttpStatus.OK)
   comprarPaquete(
     @Param('idAlumno', ParseIntPipe) idAlumno: number,
     @Body() dto: ComprarPaqueteDto,
   ) {
+    const idPaquete = Number(dto?.idPaquete);
+
+    if (!Number.isSafeInteger(idPaquete) || idPaquete <= 0) {
+      throw new BadRequestException(
+        'El ID del paquete es inválido.',
+      );
+    }
+
     return this.creditosService.comprarPaquete(
       idAlumno,
-      Number(dto.idPaquete),
+      idPaquete,
     );
   }
 }

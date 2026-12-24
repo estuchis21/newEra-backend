@@ -9,24 +9,23 @@ import { MercadopagoModule } from '../integrations/mercadopago/mercadopago.modul
 import { MercadopagoController } from '../integrations/mercadopago/mercadopago.controller';
 import { LiquidacionProfesorModule } from '../liquidacion-profesor/liquidacion-profesor.module';
 import { CuotasModule } from '../cuotas/cuotas.module';
+import { CreditosModule } from '../creditos/creditos.module';
 
 @Module({
   imports: [
     MercadopagoModule,
     LiquidacionProfesorModule,
     CuotasModule,
+    CreditosModule,
   ],
-
   controllers: [
     PagosController,
     MercadopagoController,
   ],
-
   providers: [
     PagosService,
     PagosRepository,
   ],
-
   exports: [
     PagosService,
   ],
