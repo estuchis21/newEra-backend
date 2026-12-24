@@ -1,8 +1,8 @@
 
 import {
-  Injectable,
   BadRequestException,
   ConflictException,
+  Injectable,
   NotFoundException,
 } from '@nestjs/common';
 
@@ -14,59 +14,79 @@ export class ClasesLibresRepository {
     private readonly databaseService: DatabaseService,
   ) {}
 
-  // Clases libres futuras con cupos disponibles.
-  async obtenerDisponibles() {
-    const result = await this.databaseService.query(
+  // =====================================================
+  // OBTENER CLASES LIBRES DISPONIBLES
+  // =====================================================
+
+  async obtenerClasesLibresDisponibles() {
+    const resultado = await this.databaseService.query(
       `
       SELECT
         c.id_clase,
         c.id_grupo,
+        g.id_disciplina,
+        d.disciplina,
+        g.nivel,
         c.fecha,
         c.hora_inicio,
         c.hora_fin,
-        c.estado,
-        d.disciplina,
-        g.nivel,
         g.cupo_max,
-        COUNT(r.id_reserva)::integer AS reservas_activas,
+
+        COUNT(r.id_reserva)::INTEGER AS reservas_actuales,
+
         (
           g.cupo_max - COUNT(r.id_reserva)
-        )::integer AS cupos_disponibles
+        )::INTEGER AS cupos_disponibles
+
       FROM public.clase c
+
       INNER JOIN public.grupos g
         ON g.id_grupo = c.id_grupo
+
       INNER JOIN public.disciplinas d
         ON d.id_disciplina = g.id_disciplina
+
       LEFT JOIN public.reserva r
         ON r.id_clase = c.id_clase
-       AND r.estado = 'Activa'
-      WHERE c.id_tipo_clase = 1
+        AND r.estado IN ('Reservada', 'Confirmada')
+
+      WHERE
+        c.id_tipo_clase = 1
         AND c.estado = 'Pendiente'
-        AND c.fecha >= CURRENT_DATE
         AND g.activo = TRUE
+        AND (
+          c.fecha + c.hora_inicio
+        ) > CURRENT_TIMESTAMP
+
       GROUP BY
         c.id_clase,
         c.id_grupo,
+        g.id_disciplina,
+        d.disciplina,
+        g.nivel,
         c.fecha,
         c.hora_inicio,
         c.hora_fin,
-        c.estado,
-        d.disciplina,
-        g.nivel,
         g.cupo_max
-      HAVING COUNT(r.id_reserva) < g.cupo_max
+
+      HAVING
+        COUNT(r.id_reserva) < g.cupo_max
+
       ORDER BY
         c.fecha ASC,
         c.hora_inicio ASC
       `,
     );
 
-    return result.rows;
+    return resultado.rows;
   }
 
-  // Reservas del alumno.
+  // =====================================================
+  // OBTENER RESERVAS DE UN ALUMNO
+  // =====================================================
+
   async obtenerReservasAlumno(idAlumno: number) {
-    const result = await this.databaseService.query(
+    const resultado = await this.databaseService.query(
       `
       SELECT
         r.id_reserva,
@@ -75,241 +95,325 @@ export class ClasesLibresRepository {
         r.id_movimiento_credito,
         r.fecha_reserva,
         r.estado,
+
         c.fecha,
         c.hora_inicio,
         c.hora_fin,
-        d.disciplina,
-        g.nivel
+
+        g.id_grupo,
+        g.nivel,
+
+        d.disciplina
+
       FROM public.reserva r
+
       INNER JOIN public.clase c
         ON c.id_clase = r.id_clase
-      INNER JOIN public.grupos g
+
+      LEFT JOIN public.grupos g
         ON g.id_grupo = c.id_grupo
-      INNER JOIN public.disciplinas d
+
+      LEFT JOIN public.disciplinas d
         ON d.id_disciplina = g.id_disciplina
+
       WHERE r.id_alumno = $1
+
       ORDER BY
-        c.fecha DESC,
-        c.hora_inicio DESC
+        r.fecha_reserva DESC
       `,
       [idAlumno],
     );
 
-    return result.rows;
+    return resultado.rows;
   }
 
-  // Reservar una clase y descontar un crédito.
-  async reservar(
+  // =====================================================
+  // RESERVAR UNA CLASE LIBRE
+  // =====================================================
+
+  async reservarClase(
     idAlumno: number,
     idClase: number,
   ) {
-    return this.databaseService.transaction(async (client) => {
-      // Serializa las reservas del mismo alumno.
-      const alumnoResult = await client.query(
-        `
-        SELECT id_alumno
-        FROM public.alumnos
-        WHERE id_alumno = $1
-        FOR UPDATE
-        `,
-        [idAlumno],
-      );
+    return this.databaseService.transaction(
+      async (client) => {
 
-      if (alumnoResult.rows.length === 0) {
-        throw new NotFoundException(
-          'El alumno no existe.',
+        // ===============================================
+        // 1. VERIFICAR Y BLOQUEAR ALUMNO
+        // ===============================================
+
+        const alumno = await client.query(
+          `
+          SELECT id_alumno
+          FROM public.alumnos
+          WHERE id_alumno = $1
+          FOR UPDATE
+          `,
+          [idAlumno],
         );
-      }
 
-      // Bloquea la clase para evitar sobrecupos.
-      const claseResult = await client.query(
-        `
-        SELECT
-          c.id_clase,
-          c.id_grupo,
-          c.fecha,
-          c.hora_inicio,
-          c.hora_fin,
-          c.estado,
-          c.id_tipo_clase,
-          g.cupo_max,
-          g.activo,
-          d.disciplina
-        FROM public.clase c
-        INNER JOIN public.grupos g
-          ON g.id_grupo = c.id_grupo
-        INNER JOIN public.disciplinas d
-          ON d.id_disciplina = g.id_disciplina
-        WHERE c.id_clase = $1
-        FOR UPDATE OF c
-        `,
-        [idClase],
-      );
+        if (alumno.rows.length === 0) {
+          throw new NotFoundException(
+            'No se encontró el alumno.',
+          );
+        }
 
-      const clase = claseResult.rows[0];
+        // ===============================================
+        // 2. VERIFICAR Y BLOQUEAR CLASE
+        // ===============================================
 
-      if (!clase) {
-        throw new NotFoundException(
-          'La clase seleccionada no existe.',
+        const clase = await client.query(
+          `
+          SELECT
+            c.id_clase,
+            c.id_grupo,
+            c.id_tipo_clase,
+            c.fecha,
+            c.hora_inicio,
+            c.hora_fin,
+            c.estado,
+            g.cupo_max,
+            g.activo AS grupo_activo
+
+          FROM public.clase c
+
+          INNER JOIN public.grupos g
+            ON g.id_grupo = c.id_grupo
+
+          WHERE c.id_clase = $1
+
+          FOR UPDATE OF c
+          `,
+          [idClase],
         );
-      }
 
-      if (Number(clase.id_tipo_clase) !== 1) {
-        throw new BadRequestException(
-          'Solamente se pueden reservar clases libres.',
+        if (clase.rows.length === 0) {
+          throw new NotFoundException(
+            'No se encontró la clase seleccionada.',
+          );
+        }
+
+        const datosClase = clase.rows[0];
+
+        // ===============================================
+        // 3. VALIDAR TIPO DE CLASE
+        // ===============================================
+
+        if (Number(datosClase.id_tipo_clase) !== 1) {
+          throw new BadRequestException(
+            'La clase seleccionada no es una clase libre.',
+          );
+        }
+
+        // ===============================================
+        // 4. VALIDAR GRUPO ACTIVO
+        // ===============================================
+
+        if (datosClase.grupo_activo !== true) {
+          throw new BadRequestException(
+            'El grupo de esta clase no está activo.',
+          );
+        }
+
+        // ===============================================
+        // 5. VALIDAR ESTADO DE LA CLASE
+        // ===============================================
+
+        if (datosClase.estado !== 'Pendiente') {
+          throw new ConflictException(
+            'La clase ya no está disponible para reservar.',
+          );
+        }
+
+        // ===============================================
+        // 6. VALIDAR FECHA Y HORA
+        // ===============================================
+
+        const fechaClase = await client.query(
+          `
+          SELECT
+            (
+              $1::DATE + $2::TIME
+            ) > CURRENT_TIMESTAMP AS futura
+          `,
+          [
+            datosClase.fecha,
+            datosClase.hora_inicio,
+          ],
         );
-      }
 
-      if (!clase.activo) {
-        throw new ConflictException(
-          'El grupo de esta clase no está activo.',
+        if (!fechaClase.rows[0].futura) {
+          throw new BadRequestException(
+            'No podés reservar una clase que ya comenzó.',
+          );
+        }
+
+        // ===============================================
+        // 7. VERIFICAR SI YA EXISTE UNA RESERVA
+        // ===============================================
+
+        const reservaExistente = await client.query(
+          `
+          SELECT id_reserva
+          FROM public.reserva
+          WHERE id_alumno = $1
+            AND id_clase = $2
+          `,
+          [idAlumno, idClase],
         );
-      }
 
-      if (clase.estado !== 'Pendiente') {
-        throw new ConflictException(
-          'Esta clase ya no está disponible.',
+        if (reservaExistente.rows.length > 0) {
+          throw new ConflictException(
+            'Ya tenés una reserva registrada para esta clase.',
+          );
+        }
+
+        // ===============================================
+        // 8. VERIFICAR CUPO DISPONIBLE
+        // ===============================================
+
+        const reservas = await client.query(
+          `
+          SELECT COUNT(*)::INTEGER AS cantidad
+
+          FROM public.reserva
+
+          WHERE id_clase = $1
+            AND estado IN ('Reservada', 'Confirmada')
+          `,
+          [idClase],
         );
-      }
 
-      // Verifica que la clase todavía sea futura.
-      const fechaResult = await client.query(
-        `
-        SELECT
-          (
-            ($1::date + $2::time) >
-            CURRENT_TIMESTAMP
-          ) AS es_futura
-        `,
-        [clase.fecha, clase.hora_inicio],
-      );
-
-      if (!fechaResult.rows[0]?.es_futura) {
-        throw new ConflictException(
-          'No se pueden reservar clases que ya comenzaron.',
+        const cantidadReservas = Number(
+          reservas.rows[0].cantidad,
         );
-      }
 
-      // Evita una segunda reserva activa.
-      const duplicada = await client.query(
-        `
-        SELECT id_reserva
-        FROM public.reserva
-        WHERE id_alumno = $1
-          AND id_clase = $2
-          AND estado = 'Activa'
-        LIMIT 1
-        `,
-        [idAlumno, idClase],
-      );
-
-      if (duplicada.rows.length > 0) {
-        throw new ConflictException(
-          'Ya tenés una reserva activa para esta clase.',
+        const cupoMaximo = Number(
+          datosClase.cupo_max,
         );
-      }
 
-      // Verifica cupo.
-      const reservasResult = await client.query(
-        `
-        SELECT COUNT(*)::integer AS cantidad
-        FROM public.reserva
-        WHERE id_clase = $1
-          AND estado = 'Activa'
-        `,
-        [idClase],
-      );
+        if (cantidadReservas >= cupoMaximo) {
+          throw new ConflictException(
+            'La clase ya no tiene cupos disponibles.',
+          );
+        }
 
-      const reservasActivas = Number(
-        reservasResult.rows[0].cantidad,
-      );
+        // ===============================================
+        // 9. CALCULAR SALDO DE CRÉDITOS LIBRES
+        // ===============================================
 
-      if (reservasActivas >= Number(clase.cupo_max)) {
-        throw new ConflictException(
-          'La clase ya no tiene cupos disponibles.',
+        const saldo = await client.query(
+          `
+          SELECT
+            COALESCE(SUM(cantidad), 0)::INTEGER AS saldo
+
+          FROM public.movimiento_credito
+
+          WHERE id_alumno = $1
+            AND id_tipo_credito = 1
+          `,
+          [idAlumno],
         );
-      }
 
-      // Calcula el saldo de créditos libres.
-      const saldoResult = await client.query(
-        `
-        SELECT
-          COALESCE(SUM(cantidad), 0)::integer AS saldo
-        FROM public.movimiento_credito
-        WHERE id_alumno = $1
-          AND id_tipo_credito = 1
-        `,
-        [idAlumno],
-      );
-
-      const saldo = Number(saldoResult.rows[0].saldo);
-
-      if (saldo <= 0) {
-        throw new BadRequestException(
-          'No tenés créditos libres disponibles.',
+        const creditosDisponibles = Number(
+          saldo.rows[0].saldo,
         );
-      }
 
-      // Registra el descuento de un crédito.
-      const movimientoResult = await client.query(
-        `
-        INSERT INTO public.movimiento_credito (
-          id_alumno,
-          id_tipo_credito,
-          cantidad,
-          tipo,
-          descripcion
-        )
-        VALUES (
-          $1,
-          1,
-          -1,
-          'RESERVA',
-          $2
-        )
-        RETURNING id_movimiento
-        `,
-        [
-          idAlumno,
-          `Reserva de clase libre ${idClase}`,
-        ],
-      );
+        if (creditosDisponibles < 1) {
+          throw new BadRequestException(
+            'No tenés créditos disponibles para reservar.',
+          );
+        }
 
-      const idMovimiento =
-        movimientoResult.rows[0].id_movimiento;
+        // ===============================================
+        // 10. REGISTRAR CONSUMO DE UN CRÉDITO
+        // ===============================================
 
-      // Crea la reserva vinculada al movimiento.
-      const reservaResult = await client.query(
-        `
-        INSERT INTO public.reserva (
-          id_alumno,
-          id_clase,
-          id_movimiento_credito,
-          fecha_reserva,
-          estado
-        )
-        VALUES (
-          $1,
-          $2,
-          $3,
-          CURRENT_TIMESTAMP,
-          'Activa'
-        )
-        RETURNING *
-        `,
-        [
-          idAlumno,
-          idClase,
-          idMovimiento,
-        ],
-      );
+        const movimiento = await client.query(
+          `
+          INSERT INTO public.movimiento_credito (
+            id_alumno,
+            id_tipo_credito,
+            cantidad,
+            tipo,
+            descripcion
+          )
+          VALUES (
+            $1,
+            1,
+            -1,
+            'CONSUMO',
+            $2
+          )
+          RETURNING id_movimiento
+          `,
+          [
+            idAlumno,
+            `Reserva de clase libre ID ${idClase}`,
+          ],
+        );
 
-      return {
-        mensaje: 'Reserva realizada correctamente.',
-        reserva: reservaResult.rows[0],
-        idMovimiento,
-        saldoRestante: saldo - 1,
-      };
-    });
+        const idMovimiento =
+          movimiento.rows[0].id_movimiento;
+
+        // ===============================================
+        // 11. REGISTRAR RESERVA
+        // ===============================================
+
+        const nuevaReserva = await client.query(
+          `
+          INSERT INTO public.reserva (
+            id_alumno,
+            id_clase,
+            id_movimiento_credito,
+            estado
+          )
+          VALUES (
+            $1,
+            $2,
+            $3,
+            'Reservada'
+          )
+          RETURNING
+            id_reserva,
+            id_alumno,
+            id_clase,
+            id_movimiento_credito,
+            fecha_reserva,
+            estado
+          `,
+          [
+            idAlumno,
+            idClase,
+            idMovimiento,
+          ],
+        );
+
+        // ===============================================
+        // 12. DEVOLVER SALDO ACTUALIZADO
+        // ===============================================
+
+        const nuevoSaldo = await client.query(
+          `
+          SELECT
+            COALESCE(SUM(cantidad), 0)::INTEGER AS saldo
+
+          FROM public.movimiento_credito
+
+          WHERE id_alumno = $1
+            AND id_tipo_credito = 1
+          `,
+          [idAlumno],
+        );
+
+        return {
+          mensaje: 'Clase libre reservada correctamente.',
+          reserva: nuevaReserva.rows[0],
+          saldoDisponible: Number(
+            nuevoSaldo.rows[0].saldo,
+          ),
+        };
+      },
+    );
   }
 }
