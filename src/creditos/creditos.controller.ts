@@ -29,6 +29,13 @@ export class CreditosController {
     private readonly creditosService: CreditosService,
   ) {}
 
+
+  @Get('alumno/:idAlumno/compras')
+  obtenerCompras(
+    @Param('idAlumno', ParseIntPipe) idAlumno: number,
+  ) {
+    return this.creditosService.obtenerCompras(idAlumno);
+  }
   @Get('paquetes-libres')
   obtenerPaquetesLibres() {
     return this.creditosService.obtenerPaquetesLibres();

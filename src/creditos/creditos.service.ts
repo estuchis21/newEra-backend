@@ -64,6 +64,10 @@ export class CreditosService {
     }
   }
 
+  async obtenerCompras(idAlumno: number) {
+    return this.creditosRepository.obtenerCompras(idAlumno);
+  }
+
   async comprarPaquete(
     idAlumno: number,
     idPaquete: number,

@@ -343,4 +343,25 @@ export class CreditosRepository {
       };
     });
   }
+
+  async obtenerCompras(idAlumno: number) {
+    return this.databaseService.query(
+      `
+      SELECT
+        cc.id_compra,
+        cc.id_paquete,
+        cc.cantidad_creditos,
+        cc.precio_pagado,
+        cc.fecha_compra,
+        cc.estado,
+        pc.nombre AS nombre_paquete
+      FROM public.compra_creditos cc
+      LEFT JOIN public.paquetes_creditos pc
+        ON pc.id_paquete = cc.id_paquete
+      WHERE cc.id_alumno = $1
+      ORDER BY cc.fecha_compra DESC
+      `,
+      [idAlumno],
+    );
+  }
 }
