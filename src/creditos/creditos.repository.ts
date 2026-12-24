@@ -27,7 +27,7 @@ export class CreditosRepository {
           precio / NULLIF(cantidad_creditos, 0),
           2
         ) AS precio_por_clase
-      FROM paquetes_creditos
+      FROM public.paquetes_creditos
       WHERE id_tipo_credito = 1
         AND activo = TRUE
       ORDER BY cantidad_creditos ASC
@@ -45,8 +45,8 @@ export class CreditosRepository {
         tc.nombre AS tipo_credito,
         COALESCE(SUM(mc.cantidad), 0)::integer
           AS creditos_disponibles
-      FROM tipos_credito tc
-      LEFT JOIN movimiento_credito mc
+      FROM public.tipos_credito tc
+      LEFT JOIN public.movimiento_credito mc
         ON mc.id_tipo_credito = tc.id_tipo_credito
        AND mc.id_alumno = $1
       WHERE tc.activo = TRUE
@@ -65,7 +65,7 @@ export class CreditosRepository {
     const result = await this.databaseService.query(
       `
       SELECT id_alumno
-      FROM alumnos
+      FROM public.alumnos
       WHERE id_alumno = $1
       `,
       [idAlumno],
@@ -103,7 +103,7 @@ export class CreditosRepository {
         nombre,
         cantidad_creditos,
         precio
-      FROM paquetes_creditos
+      FROM public.paquetes_creditos
       WHERE id_paquete = $1
         AND id_tipo_credito = 1
         AND activo = TRUE
@@ -120,7 +120,7 @@ export class CreditosRepository {
   ) {
     const result = await this.databaseService.query(
       `
-      INSERT INTO compra_creditos (
+      INSERT INTO public.compra_creditos (
         id_alumno,
         id_paquete,
         cantidad_creditos,
@@ -133,7 +133,7 @@ export class CreditosRepository {
         p.cantidad_creditos,
         p.precio,
         'Pendiente'
-      FROM paquetes_creditos p
+      FROM public.paquetes_creditos p
       WHERE p.id_paquete = $2
         AND p.id_tipo_credito = 1
         AND p.activo = TRUE
@@ -157,7 +157,7 @@ export class CreditosRepository {
   ) {
     const result = await this.databaseService.query(
       `
-      UPDATE compra_creditos
+      UPDATE public.compra_creditos
       SET id_preferencia_mp = $2
       WHERE id_compra = $1
         AND estado = 'Pendiente'
@@ -182,7 +182,6 @@ export class CreditosRepository {
     idMercadoPago: number,
     montoPagado: number,
     moneda: string,
-    idPreferencia: string,
   ) {
     return this.databaseService.transaction(async (client) => {
       const compraResult = await client.query(
@@ -195,10 +194,9 @@ export class CreditosRepository {
           cc.precio_pagado,
           cc.estado,
           cc.id_pago_mp,
-          cc.id_preferencia_mp,
           pc.id_tipo_credito
-        FROM compra_creditos cc
-        INNER JOIN paquetes_creditos pc
+        FROM public.compra_creditos cc
+        INNER JOIN public.paquetes_creditos pc
           ON pc.id_paquete = cc.id_paquete
         WHERE cc.id_compra = $1
         FOR UPDATE OF cc
@@ -226,15 +224,6 @@ export class CreditosRepository {
         );
       }
 
-      if (
-        !compra.id_preferencia_mp ||
-        compra.id_preferencia_mp !== idPreferencia
-      ) {
-        throw new ConflictException(
-          'La preferencia de Mercado Pago no coincide con la compra.',
-        );
-      }
-
       const montoEsperado = Number(compra.precio_pagado);
 
       if (
@@ -249,6 +238,7 @@ export class CreditosRepository {
 
       const idPago = String(idMercadoPago);
 
+      // Evitar acreditar dos veces una misma compra.
       if (compra.estado === 'Pagado') {
         if (compra.id_pago_mp !== idPago) {
           throw new ConflictException(
@@ -259,7 +249,7 @@ export class CreditosRepository {
         const movimientoExistente = await client.query(
           `
           SELECT id_movimiento
-          FROM movimiento_credito
+          FROM public.movimiento_credito
           WHERE id_compra = $1
             AND tipo = 'COMPRA'
           LIMIT 1
@@ -301,7 +291,7 @@ export class CreditosRepository {
 
       const actualizacion = await client.query(
         `
-        UPDATE compra_creditos
+        UPDATE public.compra_creditos
         SET
           estado = 'Pagado',
           id_pago_mp = $2
@@ -324,7 +314,7 @@ export class CreditosRepository {
 
       const movimiento = await client.query(
         `
-        INSERT INTO movimiento_credito (
+        INSERT INTO public.movimiento_credito (
           id_alumno,
           id_tipo_credito,
           id_compra,

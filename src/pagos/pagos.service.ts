@@ -28,18 +28,14 @@ export class PagosService {
 
   async crearPago(idCuota: number) {
     if (!Number.isSafeInteger(idCuota) || idCuota <= 0) {
-      throw new BadRequestException(
-        'ID de cuota inválido.',
-      );
+      throw new BadRequestException('ID de cuota inválido.');
     }
 
     const cuotaInicial =
       await this.pagosRepository.obtenerCuota(idCuota);
 
     if (!cuotaInicial) {
-      throw new NotFoundException(
-        'La cuota no existe.',
-      );
+      throw new NotFoundException('La cuota no existe.');
     }
 
     await this.cuotasService.recalcularCuotaAlumno(
@@ -50,17 +46,13 @@ export class PagosService {
       await this.pagosRepository.obtenerCuota(idCuota);
 
     if (!cuota) {
-      throw new NotFoundException(
-        'La cuota no existe.',
-      );
+      throw new NotFoundException('La cuota no existe.');
     }
 
     if (
       String(cuota.estado).trim().toLowerCase() === 'pagado'
     ) {
-      throw new BadRequestException(
-        'La cuota ya está pagada.',
-      );
+      throw new BadRequestException('La cuota ya está pagada.');
     }
 
     const monto = Number(cuota.monto);
@@ -80,8 +72,7 @@ export class PagosService {
     const nombre =
       `${cuota.nombre ?? ''} ${cuota.apellido ?? ''}`.trim();
 
-    const descripcion =
-      `Pago de cuota #${idCuota}`;
+    const descripcion = `Pago de cuota #${idCuota}`;
 
     const preference =
       await this.mercadopagoService.crearPreferencia(
@@ -231,10 +222,7 @@ export class PagosService {
       };
     }
 
-    if (
-      mp.currency_id &&
-      mp.currency_id !== 'ARS'
-    ) {
+    if (mp.currency_id !== 'ARS') {
       return {
         success: false,
         procesado: false,
@@ -278,14 +266,11 @@ export class PagosService {
       success: true,
       procesado: !pago.duplicado,
       duplicado: pago.duplicado,
-
       idCuota,
       idMercadoPago,
       monto,
       metodoPago,
-
       pago,
-
       creditos: {
         tipo: 'Coreográfico',
         idTipoCredito: 2,
@@ -293,9 +278,7 @@ export class PagosService {
         acreditados: pago.creditos_acreditados,
         acreditacionNueva: pago.acreditacion_nueva,
       },
-
       liquidaciones,
-
       mensaje: pago.duplicado
         ? 'El pago ya estaba registrado. Se verificó la acreditación de créditos.'
         : 'Pago registrado correctamente.',
@@ -342,36 +325,22 @@ export class PagosService {
       };
     }
 
-    const idPreferencia =
-      String(mp.preference_id ?? '');
-
-    if (!idPreferencia) {
-      return {
-        success: false,
-        procesado: false,
-        mensaje: 'El pago no informa una preferencia de Mercado Pago.',
-      };
-    }
-
     const resultado =
       await this.creditosRepository.acreditarCompraPagada(
         idCompra,
         idMercadoPago,
         monto,
         moneda,
-        idPreferencia,
       );
 
     return {
       success: true,
       procesado: resultado.acreditado,
       duplicado: resultado.duplicado,
-
       idCompra,
       idAlumno: resultado.idAlumno,
       idMercadoPago,
       monto,
-
       creditos: {
         tipo: 'Libre',
         idTipoCredito: 1,
@@ -379,7 +348,6 @@ export class PagosService {
         acreditados: resultado.acreditado,
         idMovimiento: resultado.idMovimiento,
       },
-
       mensaje: resultado.duplicado
         ? 'La compra ya estaba acreditada.'
         : 'Compra de créditos libres acreditada correctamente.',
