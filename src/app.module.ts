@@ -23,6 +23,7 @@ import { RetiroMenoresModule } from './retiro-menores/retiro-menores.module';
 import { CreditosModule } from './creditos/creditos.module';
 
 import { MercadopagoModule } from './integrations/mercadopago/mercadopago.module';
+import { ClasesLibresModule } from './clases-libres/clases-libres.module';
 
     @Module({
     imports: [
@@ -51,6 +52,7 @@ import { MercadopagoModule } from './integrations/mercadopago/mercadopago.module
         RetiroMenoresModule,
         CreditosModule,
         MercadopagoModule,
+        ClasesLibresModule,
     ],
 
     controllers: [
