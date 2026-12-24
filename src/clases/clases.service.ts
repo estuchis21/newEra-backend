@@ -1,3 +1,4 @@
+
 import {
   Injectable,
   BadRequestException,
@@ -29,6 +30,14 @@ export class ClasesService {
     );
   }
 
+  private validarId(id: number, nombre: string) {
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new BadRequestException(
+        `${nombre} debe ser un entero positivo.`,
+      );
+    }
+  }
+
   private validarDatos(data: ClaseLibreData) {
     if (!Number.isInteger(data.idGrupo) || data.idGrupo <= 0) {
       throw new BadRequestException('Grupo inválido.');
@@ -44,8 +53,10 @@ export class ClasesService {
       throw new BadRequestException('La fecha no es válida.');
     }
 
-    if (!/^\d{2}:\d{2}(:\d{2})?$/.test(data.horaInicio) ||
-        !/^\d{2}:\d{2}(:\d{2})?$/.test(data.horaFin)) {
+    if (
+      !/^\d{2}:\d{2}(:\d{2})?$/.test(data.horaInicio) ||
+      !/^\d{2}:\d{2}(:\d{2})?$/.test(data.horaFin)
+    ) {
       throw new BadRequestException('El horario no es válido.');
     }
 
@@ -56,17 +67,46 @@ export class ClasesService {
     }
   }
 
+  private async obtenerAlumnoDelUsuario(idUsuario: number) {
+    this.validarId(idUsuario, 'El ID del usuario');
+
+    const alumno =
+      await this.clasesRepository.obtenerIdAlumnoPorUsuario(
+        idUsuario,
+      );
+
+    if (!alumno) {
+      throw new NotFoundException(
+        'No se encontró un alumno asociado al usuario autenticado.',
+      );
+    }
+
+    return Number(alumno.id_alumno);
+  }
+
+  // ============================================================
+  // ADMIN: GRUPOS
+  // ============================================================
+
   async obtenerGruposActivos(idUsuario: number) {
     await this.verificarAdmin(idUsuario);
 
     return this.clasesRepository.obtenerGruposActivos();
   }
 
+  // ============================================================
+  // ADMIN: LISTAR CLASES LIBRES
+  // ============================================================
+
   async listarClasesLibresAdmin(idUsuario: number) {
     await this.verificarAdmin(idUsuario);
 
     return this.clasesRepository.listarClasesLibresAdmin();
   }
+
+  // ============================================================
+  // ADMIN: CREAR CLASE LIBRE
+  // ============================================================
 
   async crearClaseLibre(
     idUsuario: number,
@@ -102,12 +142,17 @@ export class ClasesService {
     };
   }
 
+  // ============================================================
+  // ADMIN: ACTUALIZAR CLASE LIBRE
+  // ============================================================
+
   async actualizarClaseLibre(
     idUsuario: number,
     idClase: number,
     data: ClaseLibreData,
   ) {
     await this.verificarAdmin(idUsuario);
+    this.validarId(idClase, 'El ID de la clase');
     this.validarDatos(data);
 
     const grupo =
@@ -137,16 +182,131 @@ export class ClasesService {
     });
   }
 
+  // ============================================================
+  // ADMIN: CANCELAR CLASE LIBRE
+  // ============================================================
+
   async cancelarClaseLibre(
     idUsuario: number,
     idClase: number,
   ) {
     await this.verificarAdmin(idUsuario);
+    this.validarId(idClase, 'El ID de la clase');
 
     return this.database.transaction(async (client) => {
       return this.clasesRepository.cancelarClaseLibreTransaccional(
         client,
         idClase,
+      );
+    });
+  }
+
+  // ============================================================
+  // ALUMNO: CLASES LIBRES DISPONIBLES
+  // ============================================================
+
+  async obtenerClasesLibresDisponibles(
+    idUsuario: number,
+    idAlumnoSolicitado: number,
+  ) {
+    this.validarId(
+      idAlumnoSolicitado,
+      'El ID del alumno',
+    );
+
+    const idAlumno =
+      await this.obtenerAlumnoDelUsuario(idUsuario);
+
+    if (idAlumno !== idAlumnoSolicitado) {
+      throw new BadRequestException(
+        'No podés consultar las clases de otro alumno.',
+      );
+    }
+
+    return this.clasesRepository.listarClasesLibresDisponibles(
+      idAlumno,
+    );
+  }
+
+  // ============================================================
+  // ALUMNO: RESERVAS DE CLASES LIBRES
+  // ============================================================
+
+  async obtenerReservasClasesLibres(
+    idUsuario: number,
+    idAlumnoSolicitado: number,
+  ) {
+    this.validarId(
+      idAlumnoSolicitado,
+      'El ID del alumno',
+    );
+
+    const idAlumno =
+      await this.obtenerAlumnoDelUsuario(idUsuario);
+
+    if (idAlumno !== idAlumnoSolicitado) {
+      throw new BadRequestException(
+        'No podés consultar las reservas de otro alumno.',
+      );
+    }
+
+    return this.clasesRepository.listarReservasClasesLibres(
+      idAlumno,
+    );
+  }
+
+  // ============================================================
+  // ALUMNO: RESERVAR CLASE LIBRE
+  // ============================================================
+
+  async reservarClaseLibre(
+    idUsuario: number,
+    idAlumnoSolicitado: number,
+    idClase: number,
+  ) {
+    this.validarId(
+      idAlumnoSolicitado,
+      'El ID del alumno',
+    );
+
+    this.validarId(idClase, 'El ID de la clase');
+
+    const idAlumno =
+      await this.obtenerAlumnoDelUsuario(idUsuario);
+
+    if (idAlumno !== idAlumnoSolicitado) {
+      throw new BadRequestException(
+        'No podés reservar clases para otro alumno.',
+      );
+    }
+
+    return this.database.transaction(async (client) => {
+      return this.clasesRepository.reservarClaseLibreTransaccional(
+        client,
+        idAlumno,
+        idClase,
+      );
+    });
+  }
+
+  // ============================================================
+  // ALUMNO: CANCELAR RESERVA Y RECUPERAR CRÉDITO
+  // ============================================================
+
+  async cancelarReservaClaseLibre(
+    idUsuario: number,
+    idReserva: number,
+  ) {
+    this.validarId(idReserva, 'El ID de la reserva');
+
+    const idAlumno =
+      await this.obtenerAlumnoDelUsuario(idUsuario);
+
+    return this.database.transaction(async (client) => {
+      return this.clasesRepository.cancelarReservaLibreTransaccional(
+        client,
+        idAlumno,
+        idReserva,
       );
     });
   }

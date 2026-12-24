@@ -1,3 +1,4 @@
+
 import {
   Body,
   Controller,
@@ -25,12 +26,20 @@ interface ClaseLibreDto {
   horaFin: string;
 }
 
+interface ReservarClaseLibreDto {
+  idClase: number;
+}
+
 @Controller('clases')
 @UseGuards(JwtAuthGuard)
 export class ClasesController {
   constructor(
     private readonly clasesService: ClasesService,
   ) {}
+
+  // ============================================================
+  // ADMIN: GRUPOS ACTIVOS
+  // ============================================================
 
   @Get('admin/grupos')
   obtenerGruposActivos(
@@ -41,6 +50,10 @@ export class ClasesController {
     );
   }
 
+  // ============================================================
+  // ADMIN: LISTAR CLASES LIBRES
+  // ============================================================
+
   @Get('admin/libres')
   listarClasesLibres(
     @CurrentUser() usuario: UsuarioAutenticado,
@@ -49,6 +62,10 @@ export class ClasesController {
       usuario.id_usuario,
     );
   }
+
+  // ============================================================
+  // ADMIN: CREAR CLASE LIBRE
+  // ============================================================
 
   @Post('admin/libres')
   crearClaseLibre(
@@ -65,6 +82,10 @@ export class ClasesController {
       },
     );
   }
+
+  // ============================================================
+  // ADMIN: ACTUALIZAR CLASE LIBRE
+  // ============================================================
 
   @Patch('admin/libres/:id')
   actualizarClaseLibre(
@@ -84,6 +105,10 @@ export class ClasesController {
     );
   }
 
+  // ============================================================
+  // ADMIN: CANCELAR CLASE LIBRE
+  // ============================================================
+
   @Patch('admin/libres/:id/cancelar')
   cancelarClaseLibre(
     @Param('id', ParseIntPipe) id: number,
@@ -92,6 +117,68 @@ export class ClasesController {
     return this.clasesService.cancelarClaseLibre(
       usuario.id_usuario,
       id,
+    );
+  }
+
+  // ============================================================
+  // ALUMNO: CLASES LIBRES DISPONIBLES
+  // ============================================================
+
+  @Get('alumno/:idAlumno/libres')
+  obtenerClasesLibresDisponibles(
+    @Param('idAlumno', ParseIntPipe) idAlumno: number,
+    @CurrentUser() usuario: UsuarioAutenticado,
+  ) {
+    return this.clasesService.obtenerClasesLibresDisponibles(
+      usuario.id_usuario,
+      idAlumno,
+    );
+  }
+
+  // ============================================================
+  // ALUMNO: RESERVAS DE CLASES LIBRES
+  // ============================================================
+
+  @Get('alumno/:idAlumno/reservas-libres')
+  obtenerReservasClasesLibres(
+    @Param('idAlumno', ParseIntPipe) idAlumno: number,
+    @CurrentUser() usuario: UsuarioAutenticado,
+  ) {
+    return this.clasesService.obtenerReservasClasesLibres(
+      usuario.id_usuario,
+      idAlumno,
+    );
+  }
+
+  // ============================================================
+  // ALUMNO: RESERVAR CLASE LIBRE
+  // ============================================================
+
+  @Post('alumno/:idAlumno/reservar-libre')
+  reservarClaseLibre(
+    @Param('idAlumno', ParseIntPipe) idAlumno: number,
+    @Body() body: ReservarClaseLibreDto,
+    @CurrentUser() usuario: UsuarioAutenticado,
+  ) {
+    return this.clasesService.reservarClaseLibre(
+      usuario.id_usuario,
+      idAlumno,
+      Number(body.idClase),
+    );
+  }
+
+  // ============================================================
+  // ALUMNO: CANCELAR RESERVA
+  // ============================================================
+
+  @Patch('reservas-libres/:idReserva/cancelar')
+  cancelarReservaClaseLibre(
+    @Param('idReserva', ParseIntPipe) idReserva: number,
+    @CurrentUser() usuario: UsuarioAutenticado,
+  ) {
+    return this.clasesService.cancelarReservaClaseLibre(
+      usuario.id_usuario,
+      idReserva,
     );
   }
 }
