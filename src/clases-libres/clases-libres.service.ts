@@ -13,7 +13,7 @@ export class ClasesLibresService {
   ) {}
 
   async obtenerDisponibles() {
-    return this.repository.obtenerDisponibles();
+    return this.repository.obtenerClasesLibresDisponibles();
   }
 
   async obtenerReservasAlumno(idAlumno: number) {
@@ -29,7 +29,7 @@ export class ClasesLibresService {
     this.validarId(idAlumno, 'alumno');
     this.validarId(idClase, 'clase');
 
-    return this.repository.reservar(
+    return this.repository.reservarClase(
       idAlumno,
       idClase,
     );
