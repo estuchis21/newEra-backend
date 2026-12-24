@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
+
 import { AdministracionController } from './administracion.controller';
 import { AdministracionService } from './administracion.service';
+
 import { DatabaseModule } from '../database/database.module';
 import { CuotasModule } from '../cuotas/cuotas.module';
 
@@ -9,7 +11,14 @@ import { CuotasModule } from '../cuotas/cuotas.module';
     DatabaseModule,
     CuotasModule,
   ],
-  controllers: [AdministracionController],
-  providers: [AdministracionService],
+  controllers: [
+    AdministracionController,
+  ],
+  providers: [
+    AdministracionService,
+  ],
+  exports: [
+    AdministracionService,
+  ],
 })
 export class AdministracionModule {}
