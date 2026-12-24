@@ -13,7 +13,13 @@ import {
 
 import { CreditosService } from './creditos.service';
 
+import { Type } from 'class-transformer';
+import { IsInt, IsPositive } from 'class-validator';
+
 class ComprarPaqueteDto {
+  @Type(() => Number)
+  @IsInt({ message: 'El ID del paquete debe ser un número entero.' })
+  @IsPositive({ message: 'El ID del paquete debe ser mayor que cero.' })
   idPaquete!: number;
 }
 
