@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
   Param,
   Body,
   ParseIntPipe,
@@ -16,10 +17,17 @@ import { CreditosService } from './creditos.service';
 import { Type } from 'class-transformer';
 import { IsInt, IsPositive } from 'class-validator';
 
+import { CrearPaqueteDto } from './dto/crear-paquete.dto';
+import { ActualizarPaqueteDto } from './dto/actualizar-paquete.dto';
+
 class ComprarPaqueteDto {
   @Type(() => Number)
-  @IsInt({ message: 'El ID del paquete debe ser un número entero.' })
-  @IsPositive({ message: 'El ID del paquete debe ser mayor que cero.' })
+  @IsInt({
+    message: 'El ID del paquete debe ser un número entero.',
+  })
+  @IsPositive({
+    message: 'El ID del paquete debe ser mayor que cero.',
+  })
   idPaquete!: number;
 }
 
@@ -29,6 +37,9 @@ export class CreditosController {
     private readonly creditosService: CreditosService,
   ) {}
 
+  // =====================================
+  // ALUMNOS
+  // =====================================
 
   @Get('alumno/:idAlumno/compras')
   obtenerCompras(
@@ -36,6 +47,7 @@ export class CreditosController {
   ) {
     return this.creditosService.obtenerCompras(idAlumno);
   }
+
   @Get('paquetes-libres')
   obtenerPaquetesLibres() {
     return this.creditosService.obtenerPaquetesLibres();
@@ -56,7 +68,10 @@ export class CreditosController {
   ) {
     const idPaquete = Number(dto?.idPaquete);
 
-    if (!Number.isSafeInteger(idPaquete) || idPaquete <= 0) {
+    if (
+      !Number.isSafeInteger(idPaquete) ||
+      idPaquete <= 0
+    ) {
       throw new BadRequestException(
         'El ID del paquete es inválido.',
       );
@@ -65,6 +80,40 @@ export class CreditosController {
     return this.creditosService.comprarPaquete(
       idAlumno,
       idPaquete,
+    );
+  }
+
+  // =====================================
+  // ADMINISTRADOR
+  // =====================================
+
+  @Get('admin/paquetes')
+  obtenerTodosLosPaquetes() {
+    return this.creditosService.obtenerTodosLosPaquetes();
+  }
+
+  @Get('admin/paquetes/:id')
+  obtenerPaquetePorId(
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.creditosService.obtenerPaquetePorId(id);
+  }
+
+  @Post('admin/paquetes')
+  crearPaquete(
+    @Body() dto: CrearPaqueteDto,
+  ) {
+    return this.creditosService.crearPaquete(dto);
+  }
+
+  @Patch('admin/paquetes/:id')
+  actualizarPaquete(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarPaqueteDto,
+  ) {
+    return this.creditosService.actualizarPaquete(
+      id,
+      dto,
     );
   }
 }

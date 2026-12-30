@@ -6,6 +6,11 @@ import {
   InternalServerErrorException,
 } from '@nestjs/common';
 
+import { ConflictException } from '@nestjs/common';
+
+import { CrearPaqueteDto } from './dto/crear-paquete.dto';
+import { ActualizarPaqueteDto } from './dto/actualizar-paquete.dto';
+
 import { CreditosRepository } from './creditos.repository';
 import { MercadopagoService } from '../integrations/mercadopago/mercadopago.service';
 
@@ -63,6 +68,122 @@ export class CreditosService {
       );
     }
   }
+
+
+async obtenerTodosLosPaquetes() {
+  try {
+    const paquetes =
+      await this.creditosRepository.obtenerTodosLosPaquetes();
+
+    return { paquetes };
+  } catch {
+    throw new InternalServerErrorException(
+      'No se pudieron obtener los paquetes de créditos.',
+    );
+  }
+}
+
+async obtenerPaquetePorId(idPaquete: number) {
+  if (!Number.isSafeInteger(idPaquete) || idPaquete <= 0) {
+    throw new BadRequestException(
+      'El ID del paquete debe ser un entero positivo.',
+    );
+  }
+
+  try {
+    const paquete =
+      await this.creditosRepository.obtenerPaquetePorId(idPaquete);
+
+    if (!paquete) {
+      throw new NotFoundException(
+        'El paquete seleccionado no existe.',
+      );
+    }
+
+    return { paquete };
+  } catch (error) {
+    if (error instanceof NotFoundException) {
+      throw error;
+    }
+
+    throw new InternalServerErrorException(
+      'No se pudo obtener el paquete.',
+    );
+  }
+}
+
+async crearPaquete(datos: CrearPaqueteDto) {
+  try {
+    const paquete =
+      await this.creditosRepository.crearPaquete(datos);
+
+    return {
+      success: true,
+      mensaje: 'Paquete creado correctamente.',
+      paquete,
+    };
+  } catch (error) {
+    if (
+      error instanceof BadRequestException ||
+      error instanceof ConflictException
+    ) {
+      throw error;
+    }
+
+    throw new InternalServerErrorException(
+      'No se pudo crear el paquete de créditos.',
+    );
+  }
+}
+
+async actualizarPaquete(
+  idPaquete: number,
+  datos: ActualizarPaqueteDto,
+) {
+  if (!Number.isSafeInteger(idPaquete) || idPaquete <= 0) {
+    throw new BadRequestException(
+      'El ID del paquete debe ser un entero positivo.',
+    );
+  }
+
+  if (Object.keys(datos).length === 0) {
+    throw new BadRequestException(
+      'Debés proporcionar al menos un campo para modificar.',
+    );
+  }
+
+  try {
+    const paquete =
+      await this.creditosRepository.actualizarPaquete(
+        idPaquete,
+        datos,
+      );
+
+    if (!paquete) {
+      throw new NotFoundException(
+        'El paquete seleccionado no existe.',
+      );
+    }
+
+    return {
+      success: true,
+      mensaje: 'Paquete actualizado correctamente.',
+      paquete,
+    };
+  } catch (error) {
+    if (
+      error instanceof NotFoundException ||
+      error instanceof BadRequestException ||
+      error instanceof ConflictException
+    ) {
+      throw error;
+    }
+
+    throw new InternalServerErrorException(
+      'No se pudo actualizar el paquete de créditos.',
+    );
+  }
+}
 
   async obtenerCompras(idAlumno: number) {
     return this.creditosRepository.obtenerCompras(idAlumno);

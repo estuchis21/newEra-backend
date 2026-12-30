@@ -6,6 +6,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { CrearPaqueteDto } from './dto/crear-paquete.dto';
+import { ActualizarPaqueteDto } from './dto/actualizar-paquete.dto';
+
 import { DatabaseService } from '../database/database.service';
 
 @Injectable()
@@ -176,6 +179,204 @@ export class CreditosRepository {
 
     return result.rows[0];
   }
+
+
+
+async obtenerTodosLosPaquetes() {
+  const result = await this.databaseService.query(
+    `
+    SELECT
+      pc.id_paquete,
+      pc.id_tipo_credito,
+      tc.nombre AS tipo_credito,
+      pc.nombre,
+      pc.cantidad_creditos,
+      pc.precio,
+      ROUND(
+        pc.precio / NULLIF(pc.cantidad_creditos, 0),
+        2
+      ) AS precio_por_clase,
+      pc.activo
+    FROM public.paquetes_creditos pc
+    INNER JOIN public.tipos_credito tc
+      ON tc.id_tipo_credito = pc.id_tipo_credito
+    ORDER BY
+      pc.id_tipo_credito ASC,
+      pc.cantidad_creditos ASC,
+      pc.id_paquete ASC
+    `,
+  );
+
+  return result.rows;
+}
+
+async obtenerPaquetePorId(idPaquete: number) {
+  const result = await this.databaseService.query(
+    `
+    SELECT
+      pc.id_paquete,
+      pc.id_tipo_credito,
+      tc.nombre AS tipo_credito,
+      pc.nombre,
+      pc.cantidad_creditos,
+      pc.precio,
+      ROUND(
+        pc.precio / NULLIF(pc.cantidad_creditos, 0),
+        2
+      ) AS precio_por_clase,
+      pc.activo
+    FROM public.paquetes_creditos pc
+    INNER JOIN public.tipos_credito tc
+      ON tc.id_tipo_credito = pc.id_tipo_credito
+    WHERE pc.id_paquete = $1
+    LIMIT 1
+    `,
+    [idPaquete],
+  );
+
+  return result.rows[0] ?? null;
+}
+
+async crearPaquete(datos: CrearPaqueteDto) {
+  const tipo = await this.databaseService.query(
+    `
+    SELECT id_tipo_credito
+    FROM public.tipos_credito
+    WHERE id_tipo_credito = $1
+      AND activo = TRUE
+    `,
+    [datos.id_tipo_credito],
+  );
+
+  if (tipo.rows.length === 0) {
+    throw new BadRequestException(
+      'El tipo de crédito seleccionado no existe o está inactivo.',
+    );
+  }
+
+  const result = await this.databaseService.query(
+    `
+    INSERT INTO public.paquetes_creditos (
+      id_tipo_credito,
+      nombre,
+      cantidad_creditos,
+      precio,
+      activo
+    )
+    VALUES ($1, $2, $3, $4, $5)
+    RETURNING
+      id_paquete,
+      id_tipo_credito,
+      nombre,
+      cantidad_creditos,
+      precio,
+      activo
+    `,
+    [
+      datos.id_tipo_credito,
+      datos.nombre.trim(),
+      datos.cantidad_creditos,
+      datos.precio,
+      datos.activo ?? true,
+    ],
+  );
+
+  return result.rows[0];
+}
+
+async actualizarPaquete(
+  idPaquete: number,
+  datos: ActualizarPaqueteDto,
+) {
+  return this.databaseService.transaction(async (client) => {
+    const existente = await client.query(
+      `
+      SELECT id_paquete, id_tipo_credito
+      FROM public.paquetes_creditos
+      WHERE id_paquete = $1
+      FOR UPDATE
+      `,
+      [idPaquete],
+    );
+
+    if (existente.rows.length === 0) {
+      return null;
+    }
+
+    const paqueteActual = existente.rows[0];
+
+    if (
+      datos.id_tipo_credito !== undefined &&
+      Number(datos.id_tipo_credito) !==
+        Number(paqueteActual.id_tipo_credito)
+    ) {
+      const compras = await client.query(
+        `
+        SELECT 1
+        FROM public.compra_creditos
+        WHERE id_paquete = $1
+        LIMIT 1
+        `,
+        [idPaquete],
+      );
+
+      if (compras.rows.length > 0) {
+        throw new ConflictException(
+          'No se puede cambiar el tipo de crédito de un paquete que ya tiene compras.',
+        );
+      }
+    }
+
+    if (datos.id_tipo_credito !== undefined) {
+      const tipo = await client.query(
+        `
+        SELECT id_tipo_credito
+        FROM public.tipos_credito
+        WHERE id_tipo_credito = $1
+          AND activo = TRUE
+        `,
+        [datos.id_tipo_credito],
+      );
+
+      if (tipo.rows.length === 0) {
+        throw new BadRequestException(
+          'El tipo de crédito seleccionado no existe o está inactivo.',
+        );
+      }
+    }
+
+    const result = await client.query(
+      `
+      UPDATE public.paquetes_creditos
+      SET
+        nombre = COALESCE($2, nombre),
+        id_tipo_credito = COALESCE($3, id_tipo_credito),
+        cantidad_creditos = COALESCE($4, cantidad_creditos),
+        precio = COALESCE($5, precio),
+        activo = COALESCE($6, activo)
+      WHERE id_paquete = $1
+      RETURNING
+        id_paquete,
+        id_tipo_credito,
+        nombre,
+        cantidad_creditos,
+        precio,
+        activo
+      `,
+      [
+        idPaquete,
+        datos.nombre?.trim() ?? null,
+        datos.id_tipo_credito ?? null,
+        datos.cantidad_creditos ?? null,
+        datos.precio ?? null,
+        datos.activo ?? null,
+      ],
+    );
+
+    return result.rows[0] ?? null;
+  });
+}
+
 
   async acreditarCompraPagada(
     idCompra: number,
